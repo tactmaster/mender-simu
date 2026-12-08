@@ -67,6 +67,7 @@ class DeviceSimulator:
         # rejection (device not yet accepted/preauthorized on the server).
         pat = config.server.personal_access_token
         industry_cfg = config.industries.get(device.industry_profile)
+        self._tier = industry_cfg.tier if industry_cfg else "standard"
         self._preauth_enabled = bool(pat and industry_cfg and industry_cfg.preauth)
         self._preauth_client: Optional[PreauthClient] = (
             PreauthClient(config.server.url, pat, session=session)
@@ -174,6 +175,7 @@ class DeviceSimulator:
                     self.device.identity_data,
                     self.device.rsa_public_key,
                     self.device.rsa_private_key,
+                    tier=self._tier,
                 )
             except DeviceNotAcceptedError:
                 logger.info(
@@ -216,12 +218,14 @@ class DeviceSimulator:
             preauth_ok = await self._preauth_client.preauthorize_device(
                 self.device.identity_data,
                 self.device.rsa_public_key,
+                tier=self._tier,
             )
             if preauth_ok:
                 token = await self.auth_client.authenticate(
                     self.device.identity_data,
                     self.device.rsa_public_key,
                     self.device.rsa_private_key,
+                    tier=self._tier,
                 )
                 if token:
                     self.device.auth_token = token
@@ -242,7 +246,9 @@ class DeviceSimulator:
         preauth_client = PreauthClient(self.config.server.url, pat)
         try:
             success = await preauth_client.preauthorize_device(
-                self.device.identity_data, self.device.rsa_public_key
+                self.device.identity_data,
+                self.device.rsa_public_key,
+                tier=self._tier,
             )
             if success:
                 self.device.preauthorized = True
@@ -308,17 +314,26 @@ class DeviceSimulator:
         inventory = self.profile.update_telemetry(self.device.inventory_data)
         inventory["simulator_version"] = __version__
         inventory["host_mac"] = self._host_mac
+        inventory.update(self._inventory_extras())
         self.device.inventory_data = inventory
 
-        success = await self.inventory_client.update_inventory(
-            self.device.auth_token, inventory
-        )
+        success = await self._submit_inventory(inventory)
 
         if success:
             await self.db.save_device(self.device)
             logger.debug(f"Device {self.device.device_id} telemetry updated")
 
         return success
+
+    async def _submit_inventory(self, inventory: Dict[str, Any]) -> bool:
+        """Send inventory to the server (hook: standard devices use PATCH)."""
+        return await self.inventory_client.update_inventory(
+            self.device.auth_token, inventory
+        )
+
+    def _inventory_extras(self) -> Dict[str, Any]:
+        """Extra inventory attributes merged on every poll (hook for subclasses)."""
+        return {}
 
     async def _check_deployment(self) -> Optional[Deployment]:
         """Check for pending deployments."""

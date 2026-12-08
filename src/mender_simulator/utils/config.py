@@ -32,6 +32,13 @@ class SimulatorConfig:
     database_path: str = "devices.db"
     num_threads: int = 4
     connection_limit: int = 25
+    # Deterministic failures for live demos (System tier): each entry is
+    # {device_id, component_type, times=1, artifact_name=""}; see
+    # docs/demo-atec-plan.md §4.3.
+    fault_injection: list = field(default_factory=list)
+
+
+VALID_TIERS = ("standard", "system", "micro")
 
 
 @dataclass
@@ -46,7 +53,19 @@ class IndustryConfig:
     id_format: str
     inventory: Dict[str, Any]
     preauth: bool = True
+    tier: str = "standard"
+    system_type: str = ""
+    components: list = field(default_factory=list)
+    # Code profile to use (identity, static attrs, telemetry). Defaults to
+    # the industry name; lets several industries share one profile (e.g.
+    # the three drone types of the ATEC demo all use "uas_system").
+    profile: str = ""
     extra_config: Dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def profile_key(self) -> str:
+        """Name of the code profile that drives this industry."""
+        return self.profile or self.name
 
 
 @dataclass
@@ -101,6 +120,7 @@ def load_config(config_path: str = "config/config.yaml") -> Config:
         database_path=sim_data.get("database_path", "devices.db"),
         num_threads=sim_data.get("num_threads", 4),
         connection_limit=sim_data.get("connection_limit", 25),
+        fault_injection=sim_data.get("fault_injection") or [],
     )
 
     # Parse industry profiles
@@ -115,6 +135,10 @@ def load_config(config_path: str = "config/config.yaml") -> Config:
             "id_prefix",
             "id_format",
             "inventory",
+            "tier",
+            "system_type",
+            "components",
+            "profile",
         }
         extra = {k: v for k, v in data.items() if k not in known_fields}
 
@@ -127,6 +151,10 @@ def load_config(config_path: str = "config/config.yaml") -> Config:
             id_format=data.get("id_format", "DEV-{serial}"),
             inventory=data.get("inventory", {}),
             preauth=data.get("preauth", True),
+            tier=data.get("tier", "standard"),
+            system_type=data.get("system_type", ""),
+            components=data.get("components", []),
+            profile=data.get("profile", ""),
             extra_config=extra,
         )
 
@@ -185,9 +213,72 @@ def _validate_config(config: Config) -> None:
     if not 0 <= config.simulator.success_rate <= 1:
         raise ValueError("Success rate must be between 0 and 1")
 
+    _validate_fault_injection(config.simulator.fault_injection)
+
+    for industry in config.industries.values():
+        if industry.tier not in VALID_TIERS:
+            raise ValueError(
+                f"Industry '{industry.name}': invalid tier '{industry.tier}' "
+                f"(valid: {', '.join(VALID_TIERS)})"
+            )
+        if industry.tier == "system" and not industry.system_type:
+            raise ValueError(
+                f"Industry '{industry.name}': tier 'system' requires system_type"
+            )
+        if industry.tier == "system":
+            if not industry.components:
+                raise ValueError(
+                    f"Industry '{industry.name}': tier 'system' requires at "
+                    "least one component"
+                )
+            marked = sum(1 for c in industry.components if c.get("system_component"))
+            if marked > 1:
+                raise ValueError(
+                    f"Industry '{industry.name}': at most one component may be "
+                    "system_component (orchestrator >= 1.0.0 requires exactly "
+                    "one rootfs-image component per topology)"
+                )
+            # count > 1 without {n} in id_format produces colliding component
+            # ids that silently overwrite each other — require the placeholder.
+            for c in industry.components:
+                if c.get("count", 1) > 1 and "{n}" not in c.get("id_format", ""):
+                    raise ValueError(
+                        f"Industry '{industry.name}': component "
+                        f"'{c.get('component_type')}' has count > 1 but its "
+                        "id_format has no '{n}' placeholder (ids would collide)"
+                    )
+            # Without an explicit mark the first component is the default
+            # system component — unless it explicitly opts out, which would
+            # leave the topology without one (the GA server rejects that
+            # inventory with a 500).
+            if marked == 0 and industry.components[0].get("system_component") is False:
+                raise ValueError(
+                    f"Industry '{industry.name}': exactly one component must "
+                    "be the system_component"
+                )
+
     enabled_industries = [i for i in config.industries.values() if i.enabled]
     if not enabled_industries:
         logger.warning("No industries are enabled")
+
+
+def _validate_fault_injection(entries: list) -> None:
+    """Validate the simulator.fault_injection list (System tier demos)."""
+    if not isinstance(entries, list):
+        raise ValueError("simulator.fault_injection must be a list")
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            raise ValueError(f"fault_injection[{i}]: each entry must be a mapping")
+        if not entry.get("device_id"):
+            raise ValueError(f"fault_injection[{i}]: device_id is required")
+        if not entry.get("component_type"):
+            raise ValueError(f"fault_injection[{i}]: component_type is required")
+        times = entry.get("times", 1)
+        if not isinstance(times, int) or isinstance(times, bool) or times < 1:
+            raise ValueError(
+                f"fault_injection[{i}]: times must be an integer >= 1 "
+                f"(got {times!r})"
+            )
 
 
 def get_enabled_industries(config: Config) -> Dict[str, IndustryConfig]:

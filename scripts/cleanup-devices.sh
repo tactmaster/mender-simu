@@ -136,7 +136,6 @@ def format_time(ts):
     if not ts:
         return 'N/A'
     try:
-        # Parse ISO format and make it readable
         dt = datetime.fromisoformat(ts.replace('Z', '+00:00'))
         return dt.strftime('%Y-%m-%d %H:%M:%S')
     except:
@@ -157,7 +156,6 @@ try:
             created = format_time(d.get('created_ts'))
             updated = format_time(d.get('updated_ts'))
 
-            # Get auth sets for more detailed timing
             auth_sets = d.get('auth_sets', [])
             first_request = 'N/A'
             last_request = 'N/A'
@@ -196,13 +194,14 @@ reject_device() {
 # Get all device IDs by status
 get_device_ids() {
     local status="$1"
-
     fetch_all_devices "$status" | python3 -c "
 import sys, json
 try:
     devices = json.load(sys.stdin)
     for d in devices:
-        print(d.get('id', ''))
+        did = d.get('id', '')
+        if did:
+            print(did)
 except:
     pass
 "

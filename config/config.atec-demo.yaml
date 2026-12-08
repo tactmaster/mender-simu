@@ -1,0 +1,346 @@
+# Demo ATEC (3-dic-2026): flota de sistemas autonomos gestionada con
+# Mender Orchestrator. Ver docs/demo-atec-plan.md.
+#
+#   - 3 tipos de dron (System): uas-lidar / uas-radar / uas-eo, 6 c/u
+#   - 2 tipos de UGV (System) con kit de autonomia modular: ugv-light /
+#     ugv-logistics, 4 c/u
+#   - 2 estaciones de control (tier estandar) de contraste
+#
+# Credenciales: copiar este archivo a config/config.atec-demo.local.yaml
+# (gitignoreado) y rellenar tenant_token (enterprise, max_system_devices
+# >= 26). personal_access_token es opcional: sin PAT los devices quedan
+# Pending y se aceptan en la UI; el material se sube con el JWT de
+# mender-cli (~/.cache/mender/authtoken). Runbook completo: docs/demo-atec.md
+#
+# Material (manifests v1/v2/v2.1 + artifacts de componentes):
+#   VERSIONS="v1 v2 v2.1" TOKEN=<PAT o JWT> ./scripts/create-orchestrator-material.sh atec
+# Correr:
+#   python -m mender_simulator -c config/config.atec-demo.local.yaml
+
+server:
+  url: "https://hosted.mender.io"
+  tenant_token: ""
+  poll_interval: 15
+  personal_access_token: ""
+
+simulator:
+  success_rate: 1.0            # la flota converge limpia...
+  log_file: "atec-demo.log"
+  log_level: "INFO"
+  database_path: "atec-demo.db"
+  # ...salvo lo que se declare aqui (guion Test-Fix-Test): el dron UAS-0142
+  # falla el payload LIDAR con el manifest uas-lidar-v2 (una vez) y hace
+  # rollback coordinado; el redeploy con uas-lidar-v2.1 pasa.
+  fault_injection:
+    - device_id: "UAS-0142"
+      component_type: "lidar-payload"
+      artifact_name: "uas-lidar-v2"
+      times: 1
+
+industries:
+  automotive:      { enabled: false }
+  smart_buildings: { enabled: false }
+  medical:         { enabled: false }
+  industrial_iot:  { enabled: false }
+  retail:          { enabled: false }
+  ev_charging:     { enabled: false }
+
+  # ---- Drones: tres tipos, un system_type por tipo (grupos dinamicos y
+  # manifests independientes). Comparten el perfil de codigo uas_system.
+  uas_lidar:
+    enabled: true
+    profile: uas_system
+    preauth: true
+    count: 6
+    bandwidth_kbps: 400
+    tier: "system"
+    system_type: "uas-lidar"
+    id_prefix: "UAS"
+    id_format: "UAS-{tail_number}"
+    site_number_start: 140       # UAS-0140 .. UAS-0145
+    site_token_width: 4
+    payload_class: "lidar"
+    airframe: "quad-x"
+    inventory:
+      device_type: "quad-x-lidar"
+      artifact_name: "uas-lidar-v1"      # manifest instalado (nombre verbatim)
+      kernel_version: "6.1.0-uas-rt"
+    components:
+      - component_type: "mission-computer"
+        id_format: "MC-{tail}"
+        initial_version: "mc-os-v1"
+        system_component: true           # host del orchestrator (rootfs-image)
+      - component_type: "flight-controller"
+        id_format: "FC-{tail}"
+        initial_version: "fc-fw-v1"
+        attrs: { bus: "uart" }
+      - component_type: "esc"
+        id_format: "ESC-{tail}-{n}"
+        count: 4
+        initial_version: "esc-fw-v1"
+        attrs: { bus: "can" }
+      - component_type: "gnss-ins"
+        id_format: "NAV-{tail}"
+        initial_version: "nav-fw-v1"
+        attrs: { bus: "uart" }
+      - component_type: "datalink-radio"
+        id_format: "DL-{tail}"
+        initial_version: "dl-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "battery-mgmt"
+        id_format: "BMS-{tail}"
+        initial_version: "bms-fw-v1"
+        attrs: { bus: "smbus" }
+      - component_type: "lidar-payload"
+        id_format: "PL-{tail}"
+        initial_version: "uas-lidar-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "kinetic-system"
+        id_format: "KIN-{tail}"
+        initial_version: "kin-fw-v1"
+        attrs: { bus: "can" }
+
+  uas_radar:
+    enabled: true
+    profile: uas_system
+    preauth: true
+    count: 6
+    bandwidth_kbps: 400
+    tier: "system"
+    system_type: "uas-radar"
+    id_prefix: "UAS"
+    id_format: "UAS-{tail_number}"
+    site_number_start: 160       # UAS-0160 .. UAS-0165
+    site_token_width: 4
+    payload_class: "radar"
+    airframe: "quad-x"
+    inventory:
+      device_type: "quad-x-radar"
+      artifact_name: "uas-radar-v1"
+      kernel_version: "6.1.0-uas-rt"
+    components:
+      - component_type: "mission-computer"
+        id_format: "MC-{tail}"
+        initial_version: "mc-os-v1"
+        system_component: true
+      - component_type: "flight-controller"
+        id_format: "FC-{tail}"
+        initial_version: "fc-fw-v1"
+        attrs: { bus: "uart" }
+      - component_type: "esc"
+        id_format: "ESC-{tail}-{n}"
+        count: 4
+        initial_version: "esc-fw-v1"
+        attrs: { bus: "can" }
+      - component_type: "gnss-ins"
+        id_format: "NAV-{tail}"
+        initial_version: "nav-fw-v1"
+        attrs: { bus: "uart" }
+      - component_type: "datalink-radio"
+        id_format: "DL-{tail}"
+        initial_version: "dl-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "battery-mgmt"
+        id_format: "BMS-{tail}"
+        initial_version: "bms-fw-v1"
+        attrs: { bus: "smbus" }
+      - component_type: "radar-payload"
+        id_format: "PL-{tail}"
+        initial_version: "uas-radar-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "kinetic-system"
+        id_format: "KIN-{tail}"
+        initial_version: "kin-fw-v1"
+        attrs: { bus: "can" }
+
+  uas_eo:
+    enabled: true
+    profile: uas_system
+    preauth: true
+    count: 6
+    bandwidth_kbps: 400
+    tier: "system"
+    system_type: "uas-eo"
+    id_prefix: "UAS"
+    id_format: "UAS-{tail_number}"
+    site_number_start: 180       # UAS-0180 .. UAS-0185
+    site_token_width: 4
+    payload_class: "eo-ir"
+    airframe: "quad-x"
+    inventory:
+      device_type: "quad-x-eo"
+      artifact_name: "uas-eo-v1"
+      kernel_version: "6.1.0-uas-rt"
+    components:
+      - component_type: "mission-computer"
+        id_format: "MC-{tail}"
+        initial_version: "mc-os-v1"
+        system_component: true
+      - component_type: "flight-controller"
+        id_format: "FC-{tail}"
+        initial_version: "fc-fw-v1"
+        attrs: { bus: "uart" }
+      - component_type: "esc"
+        id_format: "ESC-{tail}-{n}"
+        count: 4
+        initial_version: "esc-fw-v1"
+        attrs: { bus: "can" }
+      - component_type: "gnss-ins"
+        id_format: "NAV-{tail}"
+        initial_version: "nav-fw-v1"
+        attrs: { bus: "uart" }
+      - component_type: "datalink-radio"
+        id_format: "DL-{tail}"
+        initial_version: "dl-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "battery-mgmt"
+        id_format: "BMS-{tail}"
+        initial_version: "bms-fw-v1"
+        attrs: { bus: "smbus" }
+      - component_type: "eo-ir-payload"
+        id_format: "PL-{tail}"
+        initial_version: "uas-eoir-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "kinetic-system"
+        id_format: "KIN-{tail}"
+        initial_version: "kin-fw-v1"
+        attrs: { bus: "can" }
+
+  # ---- UGV: kit de autonomia modular (referencia: Forterra). Las marcas van
+  # solo como vendor_ref informativo; los component_type son genericos.
+  ugv_light:
+    enabled: true
+    profile: ugv_system
+    preauth: true
+    count: 4
+    bandwidth_kbps: 1500
+    tier: "system"
+    system_type: "ugv-light"
+    id_prefix: "UGV"
+    id_format: "UGV-{vehicle_id}"
+    id_token_prefix: "UGV-L"     # UGV-L-001 ..
+    site_number_start: 1
+    base_platform: "polaris-ranger-xd-1500"
+    autonomy_kit: "lancer-class-kit"      # spec publica: FC180, AutoDrive, Vektor, TerraLink
+    comms_profiles: ["mesh", "lte", "satcom"]
+    inventory:
+      device_type: "ugv-ranger-xd"
+      artifact_name: "ugv-light-v1"
+      kernel_version: "6.1.0-ugv-rt"
+    components:
+      - component_type: "autonomy-compute"
+        id_format: "EC-{site_id}"
+        initial_version: "ec-os-v1"
+        system_component: true
+        attrs: { vendor_ref: "FC180" }
+      - component_type: "autonomy-stack"
+        id_format: "AD-{site_id}"
+        initial_version: "autodrive-v1"
+        attrs: { vendor_ref: "AutoDrive" }
+      - component_type: "drive-by-wire"
+        id_format: "DBW-{site_id}"
+        initial_version: "dbw-fw-v1"
+        attrs: { bus: "can" }
+      - component_type: "lidar"
+        id_format: "LD-{site_id}-{n}"
+        count: 2
+        initial_version: "ugv-lidar-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "radar-4d"
+        id_format: "RD-{site_id}"
+        initial_version: "ugv-radar-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "eo-ir"
+        id_format: "CAM-{site_id}"
+        initial_version: "ugv-eoir-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "comms-module"
+        id_format: "CM-{site_id}"
+        initial_version: "vektor-v1"
+        attrs: { vendor_ref: "Vektor (mesh/LTE/SATCOM)" }
+      - component_type: "c2-agent"
+        id_format: "C2-{site_id}"
+        initial_version: "terralink-v1"
+        attrs: { vendor_ref: "TerraLink/TAK" }
+      - component_type: "uas-launcher"
+        id_format: "LCH-{site_id}"
+        initial_version: "launcher-fw-v1"
+        attrs: { bus: "can", rails: 10 }
+
+  ugv_logistics:
+    enabled: true
+    profile: ugv_system
+    preauth: true
+    count: 4
+    bandwidth_kbps: 800
+    tier: "system"
+    system_type: "ugv-logistics"
+    id_prefix: "UGV"
+    id_format: "UGV-{vehicle_id}"
+    id_token_prefix: "UGV-C"     # UGV-C-001 .. (convoy)
+    site_number_start: 1
+    base_platform: "lmtv-retrofit-kit"
+    autonomy_kit: "modular-kit-logistics"
+    comms_profiles: ["mesh", "satcom"]
+    convoy: true                 # leader / follower
+    inventory:
+      device_type: "ugv-lmtv-kit"
+      artifact_name: "ugv-logistics-v1"
+      kernel_version: "6.1.0-ugv-rt"
+    components:
+      - component_type: "autonomy-compute"
+        id_format: "EC-{site_id}"
+        initial_version: "ec-os-v1"
+        system_component: true
+        attrs: { vendor_ref: "FC180" }
+      - component_type: "autonomy-stack"
+        id_format: "AD-{site_id}"
+        initial_version: "autodrive-v1"
+        attrs: { vendor_ref: "AutoDrive" }
+      - component_type: "drive-by-wire"
+        id_format: "DBW-{site_id}"
+        initial_version: "dbw-fw-v1"
+        attrs: { bus: "can" }
+      - component_type: "lidar"
+        id_format: "LD-{site_id}"
+        initial_version: "ugv-lidar-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "radar-4d"
+        id_format: "RD-{site_id}"
+        initial_version: "ugv-radar-fw-v1"
+        attrs: { bus: "ethernet" }
+      - component_type: "comms-module"
+        id_format: "CM-{site_id}"
+        initial_version: "vektor-v1"
+        attrs: { vendor_ref: "VC50/Vektor" }
+      - component_type: "mesh-radio"
+        id_format: "MR-{site_id}"
+        initial_version: "mesh-fw-v1"
+        attrs: { vendor_ref: "goTenna" }
+      - component_type: "c2-agent"
+        id_format: "C2-{site_id}"
+        initial_version: "terralink-v1"
+        attrs: { vendor_ref: "TerraLink" }
+
+  # ---- Estaciones de control (tier estandar) de contraste: muestran que la
+  # misma consola gestiona devices estandar y Systems, y que un manifest no
+  # se sirve a un device estandar (noartifact).
+  uas_gcs:
+    enabled: true
+    preauth: true
+    count: 2
+    bandwidth_kbps: 5000
+    id_prefix: "GCS"
+    id_format: "GCS-{station_id}"
+    os_name: "gcs-os"
+    os_versions: ["5.0"]
+    inventory:
+      device_type: "gcs"
+      artifact_name: "5.0"
+      kernel_version: "6.1.0-gcs"
+      firmware_version: "GCS-5.0"
+
+error_messages:
+  - "##### [lidar-payload-interface] Failing ArtifactCommit"
+  - "##### [flight-controller-interface] Failing ArtifactCommit"
+  - "Component update failed: ArtifactCommit returned non-zero"
