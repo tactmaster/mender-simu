@@ -113,7 +113,10 @@ REMOTE_SITES = [
     ("Iowa Corn Belt Farmland", "US", 42.0308, -93.6319, "America/Chicago"),
     ("Saskatchewan Prairie Farmland", "CA", 51.5000, -106.5000, "America/Regina"),
     (
-        "Pampas Agricultural Region", "AR", -34.5000, -62.5000,
+        "Pampas Agricultural Region",
+        "AR",
+        -34.5000,
+        -62.5000,
         "America/Argentina/Buenos_Aires",
     ),
     ("Punjab Farmland", "IN", 30.9000, 75.8500, "Asia/Kolkata"),
