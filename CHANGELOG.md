@@ -8,7 +8,83 @@ La fuente de verdad de la versión es el archivo `VERSION` en la raíz.
 
 ## [Unreleased]
 
+### Changed
+
+- `mission_status` de los systems ya no tiene el estado `grounded` (#57):
+  tras un rollback el system vuelve a `mission-ready` en el manifest
+  anterior, como un device real con Orchestrator; el resultado del update
+  (failure + log con el componente) queda en el deployment. Un
+  `mission_status: grounded` persistido por versiones anteriores se ignora.
+  Runbook, plan, guiones y `CLAUDE.md` alineados.
+
+- Animación ATEC (`demo-atec-animation-v3.html`): al terminar el capítulo o
+  la historia se detiene en el último frame en vez de repetir en bucle
+  (presentación en vivo) con botón **Next chapter** que sigue al siguiente;
+  hélices y ruedas giran solo en `mission-ready` (quietas durante el update
+  y en `grounded`) y no se congelan al pausar; tras el rollback el dron
+  vuelve a operar en v1 (`mission-ready · rolled back`, payload "kept v1");
+  columna CURRENT en la tarjeta del manifest (versión instalada por
+  `component_type`, junto a TARGET y ORDER); `?loop` conserva el modo
+  kiosco; docs del reproductor con
+  `?demo=c1&t=0` para abrir pausada (#56).
+
 ### Added
+
+- Flota de la demo ATEC como System devices (#55): campo `profile:` para
+  que varias industrias compartan un perfil de código; perfiles
+  `uas_system` (3 tipos de dron: LIDAR / RADAR / EO-IR, mission computer
+  como system component, ESCs, GNSS/INS, datalink, BMS, sistema cinético)
+  y `ugv_system` (2 tipos de UGV con kit de autonomía modular:
+  compute, stack, drive-by-wire, lidar, radar 4D, EO/IR, comms, mesh, C2,
+  lanzador); `site_token_width` y placeholder `{tail}`;
+  `simulator.fault_injection` para fallos deterministas por device +
+  componente (+ manifest, presupuesto `times`); atributo `mission_status`
+  (`mission-ready` / `updating` / `grounded`) con push de inventario al
+  iniciar el deployment; `create-orchestrator-material.sh` con perfiles
+  `uas-*`/`ugv-*`, target `atec` y `VERSIONS` configurable;
+  `config/config.atec-demo.yaml` (26 systems + 2 GCS, guion
+  Test-Fix-Test); 25 tests nuevos. Animaciones de la demo en `docs/`
+  (`demo-atec-animation-v3.html`: reproductor interactivo estilo video con
+  tema y logo oficiales de Mender, variantes de dron y UGV; v1 consola, v2
+  esquema) con guion en inglés (`demo-atec-animation-script.md`) y
+  español (`demo-atec-animation-guion.md`); `ugv-light` alineado con la
+  spec pública del Lancer de Forterra. Runbook `docs/demo-atec.md` (flujo
+  validado contra Hosted Mender sin PAT: JWT de `mender-cli`, grupos
+  dinámicos, deployments v2 con `filter_id`, reset entre ensayos, gotchas
+  de la API) y guion de presentación de 5 minutos que alterna animación y
+  UI (`docs/demo-atec-presentacion-5min.md`).
+
+- Plan de nuevas simulaciones Orchestrator para la demo ATEC del 3-dic-2026
+  (`docs/demo-atec-plan.md`): flota de 3 tipos de dron (LIDAR / RADAR /
+  EO-IR + sistema cinético) y 2 tipos de UGV con kit de autonomía tipo
+  Forterra, mapa capacidad → acción de demo, gaps del código actual
+  (`profile:` compartido, fault injection determinista, `mission_status`,
+  material con versiones configurables) y fases F1-F4 (#54).
+
+### Fixed
+
+- CI: job de tests fijado a `ubuntu-22.04` — `ubuntu-latest` (26.04) dejó
+  de proveer Python 3.9, rompiendo el gate `test (3.9)` en todos los PRs.
+
+- Robustez post-auditoría del tier System (#50): el reescalado de flota ya
+  no reutiliza índices (numera desde el máximo+1) ni depende del orden del
+  SELECT (ahora `ORDER BY device_id`); el backfill de componentes usa el
+  índice real del `device_id`, no la posición en la lista; un manifest que
+  baja pero no parsea reporta FAILURE (antes: SUCCESS con versión
+  adelantada); validación rechaza `count > 1` sin `{n}` en `id_format`;
+  `simulator_version` se lee de la versión del paquete, no hardcodeada.
+
+### Added
+
+- `CLAUDE.md` actualizado: dos clases de dispositivo (estándar y System),
+  CI real (shellcheck/typecheck/audit, cobertura, branch protection), scripts
+  de material, gotcha de PRs apilados y patrón de gitignore `*local*`.
+
+- CI/CD endurecido (#36): branch protection en `main` (PR + checks
+  requeridos), umbral de cobertura (`fail_under: 55`), cotas superiores en
+  `requirements.txt` (un major nuevo de una dependencia no rompe CI sin PR), Dependabot (pip + actions), `pip-audit`
+  informativo, shellcheck bloqueante para `scripts/`, smoke del wheel en
+  el release y hardening de permisos del token de CI.
 
 - Adopción del estándar de desarrollo CIRO: `VERSION` como fuente de verdad,
   `ROADMAP.md`, workflows de CI (`ci.yml`) y release (`release.yml`), plantillas
@@ -19,6 +95,31 @@ La fuente de verdad de la versión es el archivo `VERSION` en la raíz.
   103 tests, 100% del módulo `client` (#14).
 - `CLAUDE.md`: punto de entrada para agentes y devs nuevos (setup, comandos,
   convenciones, arquitectura, gotchas) (#23).
+- Perfiles `uas_airframe` y `uas_gcs` para el demo de flota UAS: tail numbers
+  `UAS-NNNN`, `flight-os`/`gcs-os` en versiones mixtas, atributos de TPM,
+  partición A/B, componentes del sistema `uas-mk2`, configuración remota y
+  tipo de enlace; incluye guía de screenshots (`docs/demo-uas-screenshots.md`)
+  (#28).
+
+- Dispositivos tier **System** (Mender Orchestrator): `tier: system` en la
+  config convierte una industria en flota de systems que autentican con
+  `tier`, reportan componentes (`mender-orchestrator-manifest.*`) y procesan
+  deployments de Manifests con update ordenado por componente, skip de
+  componentes en target y rollback coordinado ante fallo. Incluye perfiles
+  `system_core` y `grid_site` (monitoreo de líneas de transmisión eléctrica,
+  telemetría por componente), columna
+  `components_data` con migración, tooling
+  (`scripts/create-orchestrator-material.sh` + `mender-orchestrator-manifest-gen`
+  vendored) y el diseño verificado en `docs/orchestrator-simulation.md` (#30).
+- Documentación alineada con el tier System: sección Orchestrator en
+  `README.md`/`README_en.md` (requisitos, config, unidad de deploy,
+  updates por componente, material de demo), tablas de perfiles completas
+  y gotcha en `CLAUDE.md` (#34).
+- Use cases Orchestrator adicionales: `ev_vehicle` (vehículo eléctrico como
+  System: VCU + BMS + 2 inversores + ADAS, identidad por VIN) y
+  `charging_hub` (hub de carga EV: site controller + 4 charge points +
+  gabinete de potencia), con telemetría non-realtime por componente y
+  material de demo en el script (#32).
 
 ### Changed
 
@@ -28,6 +129,10 @@ La fuente de verdad de la versión es el archivo `VERSION` en la raíz.
 
 ### Fixed
 
+- `config/config.local.yaml` ya no está trackeado y `config/*.local.yaml` se
+  agregó a `.gitignore`: es el archivo donde van credenciales reales (tenant
+  token, PAT) y estaba commiteado (con placeholder) pese a que `CLAUDE.md` lo
+  documenta como gitignoreado (#28).
 - **Autenticación por lotes**: todos los dispositivos se autentican en paralelo
   antes de iniciar sus loops, reduciendo el arranque de flotas grandes.
 - **Arranque escalonado + timeouts HTTP**: se escalona el inicio de dispositivos

@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ATEC demo · Orchestrator · anatomy of a multi-component update</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --primary: #337a87; --secondary: #5d0f43; --text: #404041; --muted: #8c8c8d;
+    --bg: #f5f5f5; --paper: #fff; --border: #e0e0e0;
+    --success: #009e73; --success-bg: #e3f4ec; --error: #ab1000; --error-bg: #fbe9e7;
+    --warning: #b35c00; --warning-bg: #fff3e0; --info-bg: #e5f0f2; --code-bg: #2b2b2b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #d9dcdf; color: var(--text); font-family: Lato, "Helvetica Neue", Arial, sans-serif; font-size: 14px; }
+  body { display: flex; flex-direction: column; align-items: center; }
+  .frame { width: 1280px; max-width: 100%; margin: 16px auto 0; background: var(--bg); border-radius: 8px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.25); overflow: hidden; height: 760px; display: grid; grid-template-rows: 56px minmax(0, 1fr); }
+  header { background: var(--paper); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 20px; gap: 16px; }
+  .logo { height: 30px; width: auto; display: block; }
+  .hdr { color: var(--muted); font-size: 12px; } .hdr b { color: var(--text); }
+  .hdr.right { margin-left: auto; }
+  main { display: grid; grid-template-columns: 950px 330px; gap: 0; position: relative; height: 704px; min-height: 0; overflow: hidden; }
+  .canvas { position: relative; overflow: hidden; }
+  .canvas svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .wire { stroke: #b9bcc0; stroke-width: 2; }
+  .wire.active { stroke: var(--primary); stroke-width: 3; }
+  .wire.err { stroke: var(--error); } .wire.rb { stroke: var(--warning); }
+  .buslbl { font-size: 10px; fill: var(--muted); font-family: Menlo, monospace; }
+  .silhouette { fill: #e9ebed; stroke: #c9ccd0; stroke-width: 2; }
+  .rotor { fill: none; stroke: #c9ccd0; stroke-width: 3; stroke-dasharray: 6 5; }
+  .rotor.spin { animation: spin 1.2s linear infinite; transform-box: fill-box; transform-origin: center; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .pkt { fill: var(--primary); } .pkt.err { fill: var(--error); } .pkt.rb { fill: var(--warning); } .pkt.up { fill: var(--secondary); }
+  .node { position: absolute; width: 160px; background: var(--paper); border: 2px solid var(--border); border-radius: 6px;
+    padding: 6px 8px; font-size: 12px; line-height: 1.3; transition: border-color .25s, background .25s, box-shadow .25s; }
+  .node .id { font-weight: 900; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+  .node .type { color: var(--muted); font-size: 11px; }
+  .node .ver { font-family: Menlo, Consolas, monospace; font-size: 11.5px; margin-top: 3px; }
+  .node .iface { font-size: 10px; color: var(--muted); margin-top: 3px; border-top: 1px dashed #eee; padding-top: 2px; }
+  .node .led { width: 9px; height: 9px; border-radius: 50%; background: var(--success); display: inline-block; }
+  .node.center { width: 190px; border-color: var(--secondary); box-shadow: 0 2px 10px rgba(93,15,67,.2); }
+  .node.center .id { color: var(--secondary); }
+  .node.installing { border-color: var(--primary); background: var(--info-bg); box-shadow: 0 0 0 4px rgba(51,122,135,.2); }
+  .node.installing .led { background: var(--primary); animation: blink .5s infinite alternate; }
+  .node.done { border-color: var(--success); background: var(--success-bg); }
+  .node.failed { border-color: var(--error); background: var(--error-bg); } .node.failed .led { background: var(--error); }
+  .node.rolledback { border-color: var(--warning); background: var(--warning-bg); } .node.rolledback .led { background: #f0a000; }
+  .node.dim { opacity: .45; }
+  .node.focus { box-shadow: 0 0 0 4px rgba(93,15,67,.25); border-color: var(--secondary); }
+  @keyframes blink { to { opacity: .3; } }
+  .ver .old { text-decoration: line-through; color: var(--muted); margin-right: 5px; }
+  .ver .new { color: var(--success); font-weight: 700; } .ver .rb { color: var(--warning); font-weight: 700; }
+  .ver .try { color: var(--primary); font-weight: 700; }
+  .cloud { position: absolute; left: 600px; top: 10px; transform: translateX(-50%); background: var(--paper); border: 2px solid var(--primary);
+    border-radius: 24px; padding: 6px 18px; font-size: 12px; display: flex; gap: 10px; align-items: center; z-index: 2; }
+  .cloud b { color: var(--primary); white-space: nowrap; } .cloud .st { color: var(--muted); font-family: Menlo, monospace; font-size: 11px; min-width: 280px; max-width: 470px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mstat { position: absolute; left: 16px; top: 14px; font-size: 12px; z-index: 2; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 700; line-height: 17px; white-space: nowrap; }
+  .chip.ok { background: var(--success-bg); color: var(--success); } .chip.err { background: var(--error-bg); color: var(--error); }
+  .chip.warn { background: var(--warning-bg); color: var(--warning); } .chip.info { background: var(--info-bg); color: var(--primary); }
+  .chip.sys { background: #efe3ea; color: var(--secondary); } .chip.grey { background: #eee; color: var(--muted); }
+  .banner { position: absolute; left: 16px; bottom: 14px; right: 16px; background: var(--secondary); color: #fff; padding: 8px 14px;
+    border-radius: 6px; font-size: 13px; line-height: 1.4; display: flex; gap: 14px; align-items: center; z-index: 3; animation: fadein .4s; }
+  .banner .t { flex: 0 0 190px; font-size: 11px; text-transform: uppercase; opacity: .85; font-weight: 700; line-height: 1.25; }
+  @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+  /* ---- panel orchestrator ---- */
+  .panel { background: var(--paper); border-left: 1px solid var(--border); padding: 14px 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; height: 704px; }
+  .panel h3 { margin: 0; font-size: 12px; text-transform: uppercase; color: var(--muted); letter-spacing: .3px; }
+  .panel .who { font-size: 12px; color: var(--muted); } .panel .who b { color: var(--text); }
+  .plan { border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
+  .step { display: grid; grid-template-columns: 26px 1fr 24px; gap: 6px; padding: 4px 8px; border-bottom: 1px solid #eee; align-items: center; }
+  .step .o { color: var(--muted); font-size: 10px; } .step .m { font-family: Menlo, monospace; font-size: 11px; }
+  .step.installing { background: var(--info-bg); } .step.done { background: var(--success-bg); }
+  .step.failed { background: var(--error-bg); } .step.rolledback { background: var(--warning-bg); }
+  .step.skip { color: var(--muted); }
+  .log { background: var(--code-bg); color: #e6e6e6; border-radius: 4px; padding: 8px 10px; font: 11px/1.55 Menlo, Consolas, monospace; flex: 1; min-height: 120px; overflow: auto; }
+  .log div { animation: fadein .25s; } .log .err { color: #ff7b72; } .log .wrn { color: #e3b341; } .log .ok { color: #7ee787; } .log .mut { color: #8b949e; }
+  /* ---- flota ---- */
+  .fleet { padding: 60px 24px 70px; display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+  .grp { background: var(--paper); border: 1px solid var(--border); border-radius: 6px; padding: 10px; }
+  .grp h4 { margin: 0 0 8px; font-size: 12px; display: flex; justify-content: space-between; } .grp h4 span { color: var(--muted); font-weight: 400; }
+  .mini { display: flex; justify-content: space-between; align-items: center; gap: 6px; white-space: nowrap; font-size: 11px; padding: 4px 6px; border-radius: 4px; border: 1px solid #eee; margin-bottom: 4px; background: #fafafa; }
+  .mini.updating { background: var(--info-bg); border-color: var(--primary); }
+  .mini.ok { background: var(--success-bg); border-color: var(--success); }
+  .mini.err { background: var(--error-bg); border-color: var(--error); }
+  .mini .v { font-family: Menlo, monospace; font-size: 10px; color: var(--muted); }
+  .mini .bar { width: 40px; flex: 0 0 40px; height: 5px; background: #e5e5e5; border-radius: 3px; overflow: hidden; } .mini .bar i { display: block; height: 100%; width: 0; background: var(--primary); transition: width .3s; }
+  .mini.ok .bar i { background: var(--success); } .mini.err .bar i { background: var(--error); }
+  .cap { position: absolute; left: 24px; top: 16px; font-size: 13px; color: var(--muted); }
+  /* ---- player ---- */
+  .player { width: 1280px; max-width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 6px 20px; color: #222; }
+  .player button { background: var(--secondary); color: #fff; border: 0; border-radius: 4px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 13px; }
+  .player button.ghost { background: #fff; color: var(--secondary); border: 1px solid var(--secondary); }
+  .dots { display: flex; gap: 6px; } .dots i { width: 10px; height: 10px; border-radius: 50%; background: #aaa; display: block; cursor: pointer; } .dots i.on { background: var(--secondary); }
+  .caption { flex: 1; font-size: 14px; } .caption b { color: var(--secondary); } .caption small { color: #555; display: block; }
+</style>
+</head>
+<body>
+<div class="frame">
+  <header>
+    <svg class="logo" viewBox="0 0 145 36" xmlns="http://www.w3.org/2000/svg" aria-label="Mender"><g fill="none"><path d="M52.1 12.7c0-.5.1-.8.3-1.1.1-.3.4-.6.7-.8.2-.1.6-.3.9-.3.4-.1.8-.1 1.1-.1.7 0 1.2 0 1.5.1.4 0 .7.2 1 .4.2.3.4.6.6 1.1.1.5.3 1.1.4 1.9l1.2 6.8v.3c0 .1.1.2.1.4 0 .1.1.2.1.3 0 .1.1.1.1.1s.1 0 .1-.1c.1-.1.1-.2.1-.3 0-.2.1-.3.1-.4 0-.1.1-.2.1-.2l1.1-6.9c.1-.8.2-1.5.4-1.9.1-.5.3-.9.6-1.1.2-.2.6-.4 1-.4.3-.1.9-.1 1.5-.1.9 0 1.6.1 2.2.5.6.3.8.9.8 1.7v12.3c0 .1 0 .2-.2.2h-2.6c-.2 0-.3-.1-.3-.2V13.5c0-.1 0-.1-.1-.1h-.2c0 .1 0 .1-.1.2v.2c0 .1-.1.2-.1.3v.3c-.1.1-.1.2-.1.3-.1.3-.2.7-.2 1-.1.4-.2.9-.4 1.5-.1.7-.3 1.5-.5 2.4-.2 1-.5 2.2-.8 3.7-.1.2-.1.5-.2.7-.1.2-.3.3-.4.5-.2.2-.5.3-.8.4-.3.1-.6.2-1.1.2-.4 0-.8-.1-1-.2-.3-.1-.5-.2-.7-.3-.1-.2-.3-.3-.4-.5 0-.2-.1-.4-.1-.5l-2.2-9.8s0-.1-.1-.2c0-.2 0-.2-.1-.3h-.1c-.1 0-.1.1-.1.2v11.4c0 .1-.1.2-.2.2h-2.7c-.1 0-.2-.1-.2-.2V12.7zm20 .8c0-.9.2-1.7.8-2.3.5-.6 1.2-.8 2.2-.8h7.3c.2 0 .3 0 .3.2v2.2c0 .2-.1.2-.2.2h-7.1c-.2 0-.2.1-.2.2V16c0 .2 0 .2.2.2h6.5c.2 0 .3.1.3.2v2.4c0 .1-.1.2-.3.2h-6.5c-.2 0-.2.1-.2.2v3c0 .1 0 .2.2.2h7.1c.1 0 .2.1.2.2v2.3c0 .1-.1.2-.2.2h-8.3c-.3 0-.5-.1-.8-.2-.2-.2-.5-.3-.7-.5-.2-.2-.3-.5-.5-.7-.1-.3-.1-.5-.1-.8v-9.4zm14.3-.1c0-.6 0-1 .1-1.4.1-.4.3-.7.6-.9.2-.3.5-.5.9-.6.4-.1.9-.1 1.6-.1.9 0 1.5.1 1.9.4.4.2.7.6.8 1.1L95.2 22c0 .2.1.2.2.2s.2 0 .2-.2V10.6c0-.2 0-.2.2-.2h2.7c.1 0 .2 0 .2.2v12.1c0 .3-.1.6-.2.8-.1.3-.3.6-.5.8-.2.2-.4.4-.6.5-.3.2-.6.3-.9.3h-2c-.1 0-.3-.1-.5-.2s-.4-.2-.5-.3c-.2-.2-.4-.3-.5-.5l-.3-.6-2.9-10.2c0-.1-.1-.1-.2-.1s-.1 0-.1.1v11.6c0 .1-.1.2-.2.2h-2.7c-.1 0-.2-.1-.2-.2V13.4zm16.2 11.5V10.6c0-.2.1-.2.2-.2h7.3c.8 0 1.5.1 2.1.4.6.3 1.1.7 1.5 1.2.4.5.7 1 .8 1.6.2.6.3 1.3.3 1.9v4.9c0 .5-.1 1.1-.3 1.6-.1.6-.4 1.1-.8 1.5-.4.5-.9.9-1.5 1.1-.5.3-1.2.5-2.1.5h-7.3c-.1 0-.2-.1-.2-.2zm3.1-2.7c0 .1.1.2.2.2h3.9c.2 0 .4-.1.6-.2.3-.1.5-.2.7-.4.2-.2.3-.4.4-.6.1-.3.2-.5.2-.7V15c0-.2-.1-.5-.2-.7-.1-.3-.3-.5-.5-.7-.2-.1-.4-.3-.7-.4-.2-.1-.5-.2-.7-.2h-3.7c-.1 0-.2.1-.2.2v9zm12.9-8.7c0-.9.2-1.7.7-2.3.6-.6 1.3-.8 2.3-.8h7.3c.2 0 .3 0 .3.2v2.2c0 .2-.1.2-.3.2h-7c-.2 0-.2.1-.2.2V16c0 .2 0 .2.2.2h6.5c.2 0 .2.1.2.2v2.4c0 .1 0 .2-.2.2h-6.5c-.2 0-.2.1-.2.2v3c0 .1 0 .2.2.2h7c.2 0 .3.1.3.2v2.3c0 .1-.1.2-.3.2h-8.2c-.3 0-.5-.1-.8-.2-.3-.2-.5-.3-.7-.5-.2-.2-.3-.5-.5-.7-.1-.3-.1-.5-.1-.8v-9.4zm14.6-3.1h7.9c.4 0 .8 0 1.2.2.4.1.8.4 1.1.8.7.6 1 1.6 1.1 2.9v.4c0 1.2-.2 2.1-.5 2.7-.2.2-.4.5-.6.7-.2.2-.5.5-.9.6v.1c-.1 0-.1.1-.1.1v.1c.4.4.6.8.7 1.1.2.3.3.6.4.9l1.2 3.5c0 .1.1.2.2.3 0 .1.1.1.1.2 0 0-.1.1-.2.1h-2.9c-.1 0-.2-.1-.3-.2-.1-.2-.2-.3-.2-.4l-1.3-3.6c-.2-.8-.6-1.2-1.2-1.3h-2.6c-.2 0-.3.1-.3.2v5.1c0 .1 0 .2-.2.2h-2.6c-.2 0-.3-.1-.3-.2V10.6c0-.2.1-.2.3-.2zm3.1 2.6c-.2 0-.3.1-.3.2v3.4c0 .1.1.2.3.2h3.9c.2 0 .4-.1.6-.3.2-.2.4-.4.5-.7.1-.3.1-.7.1-1.1v-.5c0-.2-.1-.3-.1-.4-.3-.5-.5-.7-.8-.8h-4.2z" fill="#404041"/> <path d="M10.1 30.4c0 2.8-2.3 5-5.1 5-2.7 0-5-2.2-5-5s2.3-5.1 5-5.1c2.8 0 5.1 2.3 5.1 5.1m9.4-5.1c-2.8 0-5 2.3-5 5.1s2.2 5 5 5 5.1-2.2 5.1-5-2.3-5.1-5.1-5.1m0-25.3c-2.8 0-5 2.3-5 5 0 2.8 2.2 5.1 5 5.1s5.1-2.3 5.1-5.1c0-2.7-2.3-5-5.1-5M34 25.3c-2.8 0-5.1 2.3-5.1 5.1s2.3 5 5.1 5 5-2.2 5-5-2.2-5.1-5-5.1" fill="#015969"/> <path d="M35.7 13.1V9.8c2-.7 3.3-2.6 3.3-4.8 0-2.7-2.2-5-5-5s-5.1 2.3-5.1 5c0 .5.1 1 .2 1.4L22 13.5c-.7-.4-1.6-.7-2.5-.7-1 0-1.9.3-2.7.8l-7-7c.2-.5.3-1 .3-1.6 0-2.7-2.3-5-5.1-5-2.7 0-5 2.3-5 5 0 2.2 1.4 4.1 3.3 4.8v3.3c-1.9.8-3.3 2.6-3.3 4.8 0 2.8 2.3 5 5 5 2.8 0 5.1-2.2 5.1-5 0-2.2-1.4-4-3.3-4.8V9.8c.3-.1.6-.3.8-.4l7.1 7c-.2.5-.2 1-.2 1.5 0 2.8 2.2 5 5 5s5.1-2.2 5.1-5c0-.6-.1-1.2-.3-1.7l6.9-6.9c.4.2.7.3 1 .5v3.3c-1.9.8-3.3 2.6-3.3 4.8 0 2.8 2.3 5 5.1 5s5-2.2 5-5c0-2.2-1.3-4-3.3-4.8" fill="#5D0F43"/></g></svg>
+    <div class="hdr">Orchestrator · <b>anatomy of a multi-component update</b></div>
+    <div class="hdr right" id="hdr-right">ATEC demo · Dec 3, 2026</div>
+  </header>
+  <main>
+    <div class="canvas" id="canvas"></div>
+    <div class="panel" id="panel"></div>
+  </main>
+</div>
+<div class="player">
+  <button class="ghost" id="prev">◀ Previous</button>
+  <button id="play">⏸ Pause</button>
+  <button class="ghost" id="next">Next ▶</button>
+  <div class="dots" id="dots"></div>
+  <div class="caption" id="caption"></div>
+</div>
+
+<script>
+/* ===================== Sistemas (topologías de config.atec-demo.yaml) ===================== */
+const DRONE = {
+  name: "UAS-0142", system_type: "uas-lidar", manifest: "uas-lidar-v1", kind: "drone",
+  center: "MC-0142",
+  nodes: [
+    { id: "MC-0142",   type: "mission-computer",  ver: "mc-os",         order: 10, iface: "rootfs-image (A/B) · mender-orchestrator", x: 410, y: 268, sys: true },
+    { id: "FC-0142",   type: "flight-controller", ver: "fc-fw",         order: 20, iface: "flight-controller-interface", bus: "uart", x: 430, y: 128 },
+    { id: "ESC-0142-1",type: "esc",               ver: "esc-fw",        order: 25, iface: "esc-interface", bus: "can", x: 70,  y: 60 },
+    { id: "ESC-0142-2",type: "esc",               ver: "esc-fw",        order: 25, iface: "esc-interface", bus: "can", x: 780, y: 60 },
+    { id: "ESC-0142-3",type: "esc",               ver: "esc-fw",        order: 25, iface: "esc-interface", bus: "can", x: 70,  y: 500 },
+    { id: "ESC-0142-4",type: "esc",               ver: "esc-fw",        order: 25, iface: "esc-interface", bus: "can", x: 780, y: 500 },
+    { id: "NAV-0142",  type: "gnss-ins",          ver: "nav-fw",        order: 30, iface: "gnss-ins-interface", bus: "uart", x: 200, y: 220 },
+    { id: "DL-0142",   type: "datalink-radio",    ver: "dl-fw",         order: 40, iface: "datalink-radio-interface", bus: "ethernet", x: 200, y: 380 },
+    { id: "BMS-0142",  type: "battery-mgmt",      ver: "bms-fw",        order: 50, iface: "battery-mgmt-interface", bus: "smbus", x: 665, y: 220 },
+    { id: "PL-0142",   type: "lidar-payload",     ver: "uas-lidar-fw",  order: 60, iface: "lidar-payload-interface", bus: "ethernet", x: 430, y: 430 },
+    { id: "KIN-0142",  type: "kinetic-system",    ver: "kin-fw",        order: 70, iface: "kinetic-system-interface", bus: "can", x: 665, y: 380 },
+  ],
+  silhouette: `
+    <line x1="500" y1="300" x2="140" y2="100" stroke="#c9ccd0" stroke-width="14" stroke-linecap="round"/>
+    <line x1="500" y1="300" x2="860" y2="100" stroke="#c9ccd0" stroke-width="14" stroke-linecap="round"/>
+    <line x1="500" y1="300" x2="140" y2="530" stroke="#c9ccd0" stroke-width="14" stroke-linecap="round"/>
+    <line x1="500" y1="300" x2="860" y2="530" stroke="#c9ccd0" stroke-width="14" stroke-linecap="round"/>
+    <circle class="rotor" cx="140" cy="100" r="78"/><circle class="rotor" cx="860" cy="100" r="78"/>
+    <circle class="rotor" cx="140" cy="530" r="78"/><circle class="rotor" cx="860" cy="530" r="78"/>
+    <ellipse class="silhouette" cx="500" cy="300" rx="190" ry="120"/>`,
+};
+const UGV = {
+  // Light UGV modelled on the public Lancer spec (forterra.com/lancer)
+  name: "UGV-L-001", system_type: "ugv-light", manifest: "ugv-light-v1", kind: "ugv",
+  center: "EC-001",
+  nodes: [
+    { id: "EC-001",  type: "autonomy-compute", ver: "ec-os",        order: 10, iface: "rootfs-image (A/B) · mender-orchestrator · vendor_ref FC180", x: 420, y: 300, sys: true },
+    { id: "AD-001",  type: "autonomy-stack",   ver: "autodrive",    order: 20, iface: "autonomy-stack-interface · AutoDrive", bus: "ipc",      x: 200, y: 300 },
+    { id: "DBW-001", type: "drive-by-wire",    ver: "dbw-fw",       order: 30, iface: "drive-by-wire-interface", bus: "can",             x: 200, y: 460 },
+    { id: "LD-001-1",type: "lidar",            ver: "ugv-lidar-fw", order: 40, iface: "lidar-interface", bus: "ethernet",               x: 60,  y: 110 },
+    { id: "LD-001-2",type: "lidar",            ver: "ugv-lidar-fw", order: 40, iface: "lidar-interface", bus: "ethernet",               x: 785, y: 110 },
+    { id: "RD-001",  type: "radar-4d",         ver: "ugv-radar-fw", order: 41, iface: "radar-4d-interface", bus: "ethernet",            x: 250, y: 110 },
+    { id: "CAM-001", type: "eo-ir",            ver: "ugv-eoir-fw",  order: 42, iface: "eo-ir-interface", bus: "ethernet",               x: 440, y: 110 },
+    { id: "CM-001",  type: "comms-module",     ver: "vektor",       order: 50, iface: "comms-module-interface · Vektor-class · mesh / LTE / SATCOM", bus: "ethernet", x: 630, y: 110 },
+    { id: "C2-001",  type: "c2-agent",         ver: "terralink",    order: 60, iface: "c2-agent-interface · TerraLink", bus: "ipc",     x: 640, y: 300 },
+    { id: "LCH-001", type: "uas-launcher",     ver: "launcher-fw",  order: 70, iface: "uas-launcher-interface", bus: "can",             x: 785, y: 460 },
+  ],
+  silhouette: `
+    <rect class="silhouette" x="150" y="230" width="720" height="190" rx="22"/>
+    <path class="silhouette" d="M560 230 L600 170 L820 170 L870 230 Z"/>
+    <rect class="silhouette" x="120" y="150" width="770" height="30" rx="8"/>
+    <line x1="500" y1="180" x2="500" y2="230" stroke="#c9ccd0" stroke-width="8"/>
+    <circle class="silhouette" cx="280" cy="440" r="48"/><circle class="silhouette" cx="740" cy="440" r="48"/>
+    <circle cx="280" cy="440" r="18" fill="#c9ccd0"/><circle cx="740" cy="440" r="18" fill="#c9ccd0"/>`,
+};
+const NODE_W = 160, NODE_H = 72, CENTER_W = 190, CENTER_H = 78, CLOUD = { x: 600, y: 36 };
+
+/* ===================== Motor ===================== */
+const canvas = document.getElementById("canvas"), panel = document.getElementById("panel"), caption = document.getElementById("caption");
+let run = 0, playing = true, current = 0;
+const wait = (ms, token) => new Promise(r => { let left = ms; (function tick() {
+  if (token !== run) return; if (!playing) { setTimeout(tick, 100); return; }
+  left -= 100; if (left <= 0) r(); else setTimeout(tick, 100); })(); });
+const $ = (sel, root = canvas) => root.querySelector(sel);
+const esc = s => s.replace(/[.\-]/g, "\\$&");
+const centerOf = (n) => ({ x: n.x + (n.sys ? CENTER_W : NODE_W) / 2, y: n.y + (n.sys ? CENTER_H : NODE_H) / 2 });
+
+function verHtml(n, st) {
+  const v1 = `${n.ver}-v1`, v2 = `${n.ver}-${n.target || "v2"}`;
+  if (st === "installing") return `<span class="old">${v1}</span><span class="try">${v2}</span>`;
+  if (st === "done") return `<span class="old">${v1}</span><span class="new">${v2}</span>`;
+  if (st === "failed") return `<span>${v1}</span> <span class="chip err">commit failed</span>`;
+  if (st === "rolledback") return `<span class="rb">${v1}</span> <span class="chip warn">rolled back</span>`;
+  if (st === "final") return `<span class="new">${v2}</span>`;
+  return `<span>${v1}</span>`;
+}
+function renderSystem(sys, opts = {}) {
+  const c = sys.nodes.find(n => n.id === sys.center);
+  const wires = sys.nodes.filter(n => !n.sys).map(n => {
+    const a = centerOf(c), b = centerOf(n);
+    return `<line class="wire" id="w-${n.id}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/>
+      <text class="buslbl" x="${(a.x + b.x) / 2 + 6}" y="${(a.y + b.y) / 2 - 4}">${n.bus}</text>`;
+  }).join("");
+  const nodes = sys.nodes.map(n => `<div class="node ${n.sys ? "center" : ""}" id="n-${n.id}" style="left:${n.x}px;top:${n.y}px">
+      <div class="id"><span>${n.id}</span>${n.sys ? '<span class="chip sys">system</span>' : '<span class="led"></span>'}</div>
+      <div class="type">${n.type} · order ${n.order}</div>
+      <div class="ver">${verHtml(n, opts.state || "idle")}</div>
+      <div class="iface">${n.iface}</div></div>`).join("");
+  canvas.innerHTML = `<svg viewBox="0 0 950 704">${sys.silhouette}${wires}<g id="pkts"></g></svg>
+    <div class="mstat"><b>${sys.name}</b> · ${sys.system_type} · manifest <b id="mf">${opts.manifest || sys.manifest}</b><br>mission_status <span id="ms">${chip(opts.mission || "mission-ready")}</span></div>
+    <div class="cloud"><b>Hosted Mender</b><span class="st" id="cloud">tenant ATEC · enterprise · system devices 26/50</span></div>${nodes}`;
+}
+const chip = s => ({ "mission-ready": `<span class="chip ok">mission-ready</span>`, "updating": `<span class="chip info">updating</span>`, "grounded": `<span class="chip err">grounded</span>` })[s];
+const setNode = (sys, id, st) => { const n = sys.nodes.find(x => x.id === id), el = $(`#n-${esc(id)}`);
+  el.className = `node ${n.sys ? "center" : ""} ${st === "idle" ? "" : st}`; $(".ver", el).innerHTML = verHtml(n, st); };
+const setWire = (id, cls) => { const w = $(`#w-${esc(id)}`); if (w) w.setAttribute("class", "wire " + cls); };
+function packet(sys, fromId, toId, cls = "", dur = 0.7) {
+  const a = fromId === "cloud" ? CLOUD : centerOf(sys.nodes.find(n => n.id === fromId));
+  const b = toId === "cloud" ? CLOUD : centerOf(sys.nodes.find(n => n.id === toId));
+  const g = $("#pkts"), id = "p" + Math.random().toString(36).slice(2);
+  g.insertAdjacentHTML("beforeend", `<circle id="${id}" class="pkt ${cls}" r="6"><animateMotion dur="${dur}s" fill="freeze" path="M${a.x} ${a.y} L${b.x} ${b.y}"/></circle>`);
+  setTimeout(() => { const e = document.getElementById(id); if (e) e.remove(); }, dur * 1000 + 200);
+}
+const cloudSay = t => { const e = $("#cloud"); if (e) e.textContent = t; };
+const banner = (title, text) => { const old = $(".banner"); if (old) old.remove();
+  canvas.insertAdjacentHTML("beforeend", `<div class="banner"><span class="t">${title}</span><span>${text}</span></div>`); };
+function renderPanel(sys, target, steps) {
+  const rows = steps.map(s => `<div class="step ${s.skip ? "skip" : ""}" id="s-${s.id}"><span class="o">${s.order}</span><span><b>${s.id}</b> <span class="m">${sys.nodes.find(n => n.id === s.id).ver}-${target || "v1"}</span></span><span id="k-${s.id}"></span></div>`).join("");
+  panel.innerHTML = `<h3>mender-orchestrator @ ${sys.center}</h3><div class="who">manifest <b id="pm">${target ? sys.system_type + "-" + target : "—"}</b> · ${steps.length} ordered steps</div>
+    <div class="plan" id="plan">${rows}</div><h3>log</h3><div class="log" id="log"></div>`;
+}
+const setStep = (id, st, mark = "") => { const e = document.getElementById("s-" + id); if (!e) return; e.className = "step " + st; document.getElementById("k-" + id).textContent = mark; };
+const log = (t, cls = "") => { const l = document.getElementById("log"); if (!l) return; l.insertAdjacentHTML("beforeend", `<div class="${cls}">${t}</div>`); l.scrollTop = l.scrollHeight; };
+const orderedSteps = sys => [...sys.nodes].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)).map(n => ({ id: n.id, order: n.order }));
+
+/* ===================== Proceso de update (genérico) ===================== */
+async function updateProcess(sys, target, token, { failAt = null, skipIds = [] } = {}) {
+  sys.nodes.forEach(n => n.target = target);
+  const steps = orderedSteps(sys).map(s => ({ ...s, skip: skipIds.includes(s.id) }));
+  renderPanel(sys, target, steps);
+  const manifest = `${sys.system_type}-${target}`;
+  // 1. poll
+  cloudSay(`GET /api/devices/v1/deployments/device/deployments/next?device_type=${sys.system_type}`);
+  log(`poll: device_type=${sys.system_type} artifact_name=${$("#mf").textContent}`, "mut");
+  packet(sys, sys.center, "cloud", "up", 0.8); await wait(1000, token); if (token !== run) return;
+  cloudSay(`200 OK → deployment ${manifest} (type mender-orchestrator-manifest)`);
+  packet(sys, "cloud", sys.center, "", 0.8); await wait(900, token); if (token !== run) return;
+  // 2. download + parse
+  $("#ms").innerHTML = chip("updating"); setNode(sys, sys.center, "installing");
+  log(`downloading ${manifest}.mender … payload = manifest YAML`);
+  cloudSay(`status: downloading`); packet(sys, "cloud", sys.center, "", 0.6); await wait(800, token); if (token !== run) return;
+  log(`manifest ${manifest}: ${steps.length} component types, system_types_compatible=[${sys.system_type}]`);
+  log(`plan: ${steps.filter(s => !s.skip).length} updates in order ${[...new Set(steps.map(s => s.order))].join(" → ")}`);
+  cloudSay(`status: installing`); packet(sys, sys.center, "cloud", "up", 0.6);
+  banner("Update plan", `The orchestrator on <b>${sys.center}</b> resolves the manifest against its components and updates them <b>in order</b>: the system component first, then every interface over its bus.`);
+  await wait(1500, token); if (token !== run) return;
+  // 3. componentes en orden
+  const updated = [];
+  for (const s of steps) {
+    if (s.skip) { setStep(s.id, "skip", "="); log(`${s.id}: already at target, skip`, "mut"); await wait(250, token); if (token !== run) return; continue; }
+    setStep(s.id, "installing", "…"); setNode(sys, s.id, "installing"); setWire(s.id, "active");
+    if (s.id !== sys.center) packet(sys, sys.center, s.id, "", 0.6);
+    log(`${s.id} (${sys.nodes.find(n => n.id === s.id).type}): ArtifactInstall ${sys.nodes.find(n => n.id === s.id).ver}-${target}`);
+    await wait(s.id === sys.center ? 1200 : 750, token); if (token !== run) return;
+    if (s.id === failAt) {
+      setStep(s.id, "failed", "✗"); setNode(sys, s.id, "failed"); setWire(s.id, "err");
+      log(`##### [${sys.nodes.find(n => n.id === s.id).type}-interface] Failing ArtifactCommit`, "wrn");
+      log(`Update failed: component ${s.id} did not commit ${sys.nodes.find(n => n.id === s.id).ver}-${target}`, "err");
+      banner("A component fails", `<b>${s.id}</b> fails to commit. The orchestrator <b>never leaves the system half-applied</b>: it restores, in reverse order, everything it had already updated.`);
+      await wait(1600, token); if (token !== run) return;
+      for (const u of [...updated].reverse()) {
+        setStep(u.id, "rolledback", "↶"); setNode(sys, u.id, "rolledback"); setWire(u.id, "rb");
+        if (u.id !== sys.center) packet(sys, sys.center, u.id, "rb", 0.5);
+        log(`Rollback: component ${u.id} restored to ${sys.nodes.find(n => n.id === u.id).ver}-v1`, "wrn");
+        await wait(450, token); if (token !== run) return;
+      }
+      $("#ms").innerHTML = chip("grounded");
+      cloudSay(`PUT status: failure (substate: component ${s.id} failed to commit) + logs`);
+      packet(sys, sys.center, "cloud", "err", 0.8);
+      log(`status → failure; manifest stays ${$("#mf").textContent}; mission_status=grounded`, "err");
+      banner("Result", `Deployment <b>failure</b>, with logs naming the component. The system stays on <b>${$("#mf").textContent}</b>, intact and consistent, marked <b>grounded</b> until the next successful update.`);
+      await wait(3500, token); return;
+    }
+    setStep(s.id, "done", "✓"); setNode(sys, s.id, "done"); setWire(s.id, ""); updated.push(s);
+    log(`${s.id}: ArtifactCommit ok`, "ok");
+  }
+  // 4. commit del system + reporte
+  log(`all components committed → reboot ${sys.center} into new rootfs`);
+  await wait(900, token); if (token !== run) return;
+  cloudSay(`PUT status: success · PUT inventory (components + manifest_name)`);
+  packet(sys, sys.center, "cloud", "up", 0.8);
+  $("#mf").textContent = manifest; $("#ms").innerHTML = chip("mission-ready");
+  sys.nodes.forEach(n => setNode(sys, n.id, "final"));
+  log(`status → success; installed manifest ${manifest}; mission_status=mission-ready`, "ok");
+  banner("Update complete", `All ${steps.filter(s => !s.skip).length} components of <b>${sys.name}</b> are now on <b>${manifest}</b> after a single deployment. Inventory reports every component version to the server.`);
+  await wait(3500, token);
+}
+
+/* ===================== Escenas ===================== */
+async function sceneAnatomyDrone(token) {
+  renderSystem(DRONE); renderPanel(DRONE, "", orderedSteps(DRONE)); document.getElementById("pm").textContent = DRONE.manifest;
+  const tour = [
+    ["MC-0142", "System component", "The <b>mission computer</b> runs mender-client + mender-orchestrator on an A/B rootfs. It is the only component with rootfs-image; the others are orchestrator <b>interfaces</b>."],
+    ["FC-0142", "Interfaces per bus", "Each subcomponent is updated over its bus (UART, CAN, Ethernet, SMBus) through its <b>interface</b>: the orchestrator knows how to install, verify and revert each one."],
+    ["ESC-0142-1", "Several of the same type", "The 4 ESCs share <b>component_type esc</b>: the manifest sets one version per type and the orchestrator applies it to every instance."],
+    ["PL-0142", "Payload per drone type", "What sets the 3 drone types apart is the payload: <b>lidar</b>, radar or EO/IR. Each type has its own system_type and manifest."],
+    ["KIN-0142", "Kinetic system", "The effector is a versioned, orchestrated component too, with the highest order (70): it updates last, once everything else has committed."],
+  ];
+  for (const [id, t, txt] of tour) {
+    DRONE.nodes.forEach(n => $(`#n-${esc(n.id)}`).classList.toggle("dim", n.id !== id));
+    $(`#n-${esc(id)}`).classList.add("focus"); setStep(id, "installing", "◀"); banner(t, txt);
+    await wait(2800, token); if (token !== run) return;
+    $(`#n-${esc(id)}`).classList.remove("focus"); setStep(id, "", "");
+  }
+  DRONE.nodes.forEach(n => $(`#n-${esc(n.id)}`).classList.remove("dim"));
+  banner("Known baseline", "11 components, each with its version in inventory. The whole uas-lidar fleet is on <b>uas-lidar-v1</b>.");
+  await wait(2500, token);
+}
+async function sceneDroneFail(token) {
+  renderSystem(DRONE); document.querySelectorAll(".rotor").forEach(r => r.classList.add("spin"));
+  await updateProcess(DRONE, "v2", token, { failAt: "PL-0142" });
+}
+async function sceneDroneFix(token) {
+  renderSystem(DRONE, { mission: "grounded" }); document.querySelectorAll(".rotor").forEach(r => r.classList.add("spin"));
+  banner("Fix", "New manifest <b>uas-lidar-v2.1</b> with the corrected payload firmware. Deployed first to <b>UAS-0142</b> (test phase) and, if it passes, to the rest of the group.");
+  await wait(2200, token); if (token !== run) return;
+  await updateProcess(DRONE, "v2.1", token, {});
+}
+async function sceneUgv(token) {
+  renderSystem(UGV); renderPanel(UGV, "", orderedSteps(UGV)); document.getElementById("pm").textContent = UGV.manifest;
+  banner("UGV with a modular autonomy kit", "Same model: the <b>autonomy compute</b> (FC180-class) is the system component; autonomy stack, drive-by-wire, sensors, comms (mesh / LTE / SATCOM), C2 and launcher are interfaces. The modules are independent, just as the vendor ships them.");
+  await wait(3500, token); if (token !== run) return;
+  await updateProcess(UGV, "v2", token, {});
+}
+async function sceneFleet(token) {
+  const groups = [
+    { key: "uas-lidar", ids: ["UAS-0140","UAS-0141","UAS-0142","UAS-0143","UAS-0144","UAS-0145"], v: "uas-lidar-v1" },
+    { key: "uas-radar", ids: ["UAS-0160","UAS-0161","UAS-0162","UAS-0163","UAS-0164","UAS-0165"], v: "uas-radar-v1" },
+    { key: "uas-eo",    ids: ["UAS-0180","UAS-0181","UAS-0182","UAS-0183","UAS-0184","UAS-0185"], v: "uas-eo-v1" },
+    { key: "ugv-light", ids: ["UGV-L-001","UGV-L-002","UGV-L-003","UGV-L-004"], v: "ugv-light-v2" },
+    { key: "ugv-logistics", ids: ["UGV-C-001","UGV-C-002","UGV-C-003","UGV-C-004"], v: "ugv-logistics-v1" },
+  ];
+  canvas.innerHTML = `<div class="cap">Fleet · 26 systems · deployment <b>uas-lidar-v2</b> to the uas-lidar group only</div><div class="fleet">${groups.map(g => `<div class="grp"><h4>${g.key}<span>${g.ids.length} · ${g.v}</span></h4>${g.ids.map(id => `<div class="mini" id="m-${id}"><span>${id}</span><span class="bar"><i></i></span><span class="v" id="v-${id}">${g.v.split("-").pop()}</span></div>`).join("")}</div>`).join("")}</div>`;
+  panel.innerHTML = `<h3>Deployment</h3><div class="who">uas-lidar-v2 → group uas-lidar</div><div class="plan" id="plan"></div><h3>log</h3><div class="log" id="log"></div>`;
+  const ids = groups[0].ids;
+  const bar = (id, p) => { $(`#m-${esc(id)} .bar i`).style.width = p + "%"; };
+  banner("Continued availability", "While the 6 LIDAR drones update, RADAR, EO/IR and the UGVs stay <b>mission-ready</b>, polling and reporting inventory. The server only serves the manifest to its system type.");
+  ids.forEach(id => $(`#m-${esc(id)}`).classList.add("updating"));
+  log("6 devices downloading uas-lidar-v2");
+  for (let p = 10; p <= 100; p += 10) {
+    ids.forEach(id => { if (id === "UAS-0142" && p > 60) return; bar(id, p); });
+    if (p === 60) { $("#m-UAS-0142").className = "mini err"; log("UAS-0142: failure — PL-0142 (lidar-payload) failed to commit; rolled back", "err"); }
+    await wait(380, token); if (token !== run) return;
+  }
+  ids.filter(i => i !== "UAS-0142").forEach(id => { $(`#m-${esc(id)}`).className = "mini ok"; $(`#v-${esc(id)}`).textContent = "v2"; });
+  log("5 devices: success", "ok");
+  banner("Test → Fix → Test", "Phased deployment of <b>uas-lidar-v2.1</b>: UAS-0142 first (test); once it passes, the rest of the group.");
+  await wait(2000, token); if (token !== run) return;
+  $("#m-UAS-0142").className = "mini updating"; for (let p = 10; p <= 100; p += 10) { bar("UAS-0142", p); await wait(200, token); if (token !== run) return; }
+  $("#m-UAS-0142").className = "mini ok"; $("#v-UAS-0142").textContent = "v2.1"; log("phase 1: UAS-0142 success (uas-lidar-v2.1)", "ok");
+  await wait(900, token); if (token !== run) return;
+  const rest = ids.filter(i => i !== "UAS-0142"); rest.forEach(id => { $(`#m-${esc(id)}`).className = "mini updating"; bar(id, 0); });
+  for (let p = 10; p <= 100; p += 10) { rest.forEach(id => bar(id, p)); await wait(200, token); if (token !== run) return; }
+  rest.forEach(id => { $(`#m-${esc(id)}`).className = "mini ok"; $(`#v-${esc(id)}`).textContent = "v2.1"; });
+  log("phase 2: 5 devices success (uas-lidar-v2.1)", "ok");
+  banner("New baseline", "All 6 LIDAR drones on <b>uas-lidar-v2.1</b>, component by component; the other 4 fleets untouched on their baseline. Everything audited on the server.");
+  await wait(4500, token);
+}
+
+/* ===================== Player ===================== */
+const scenes = [
+  { fn: sceneAnatomyDrone, title: "1 · Anatomy of the drone", sub: "System component + 10 interfaces over their buses; 3 drone types by payload" },
+  { fn: sceneDroneFail,    title: "2 · uas-lidar-v2 update with a failure", sub: "Poll → manifest → ordered plan → the payload fails to commit → reverse rollback → report" },
+  { fn: sceneDroneFix,     title: "3 · Fix: uas-lidar-v2.1", sub: "The same process; this time every component commits" },
+  { fn: sceneUgv,          title: "4 · UGV with a modular kit", sub: "Autonomy compute as the system component; sensors, comms, C2 and launcher as interfaces" },
+  { fn: sceneFleet,        title: "5 · Fleet", sub: "Only the affected group updates; phased Test → Fix → Test" },
+];
+const dots = document.getElementById("dots");
+scenes.forEach((s, i) => { const d = document.createElement("i"); d.onclick = () => go(i); dots.appendChild(d); });
+async function go(i) {
+  current = (i + scenes.length) % scenes.length; run++; const token = run;
+  dots.querySelectorAll("i").forEach((d, k) => d.classList.toggle("on", k === current));
+  caption.innerHTML = `<b>${scenes[current].title}</b><small>${scenes[current].sub}</small>`;
+  await scenes[current].fn(token);
+  if (token === run && playing) go(current + 1);
+}
+document.getElementById("prev").onclick = () => go(current - 1);
+document.getElementById("next").onclick = () => go(current + 1);
+document.getElementById("play").onclick = (e) => { playing = !playing; e.target.textContent = playing ? "⏸ Pause" : "▶ Play"; };
+document.addEventListener("keydown", e => { if (e.key === "ArrowRight") go(current + 1); if (e.key === "ArrowLeft") go(current - 1); if (e.key === " ") { e.preventDefault(); document.getElementById("play").click(); } });
+go(parseInt((location.hash || "").slice(2)) || 0);  // #s1 opens on scene 2
+</script>
+</body>
+</html>

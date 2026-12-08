@@ -1,0 +1,629 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>ATEC demo · Coordinated updates for autonomous systems (Mender Orchestrator)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap" rel="stylesheet"></head>
+<body>
+<style>
+  #app { display: flex; flex-direction: column; height: 100vh; background: #111; }
+  #stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; }
+  #bar { flex: 0 0 64px; background: #5d0f43; color: #fff; display: flex; align-items: center; gap: 10px; padding: 0 16px; font: 13px Lato, Arial, sans-serif; }
+  #bar select, #bar button { background: #7a2a5e; color: #fff; border: 1px solid #a05a88; border-radius: 4px; padding: 6px 9px; font: 13px Lato, Arial, sans-serif; cursor: pointer; }
+  #bar button:hover, #bar select:hover { background: #8e3a70; }
+  #bar button.play { min-width: 44px; font-weight: 700; }
+  #bar button.hot { background: #009e73; border-color: #00b583; font-weight: 700; }
+  #bar label { opacity: .75; font-size: 11px; text-transform: uppercase; letter-spacing: .3px; margin-left: 6px; }
+  #scrubwrap { flex: 1; position: relative; height: 28px; display: flex; align-items: center; }
+  #scrub { width: 100%; margin: 0; accent-color: #fff; }
+  #marks { position: absolute; left: 0; right: 0; top: 0; height: 8px; pointer-events: none; }
+  #marks i { position: absolute; top: 0; width: 2px; height: 8px; background: #ffe0b2; }
+  #marks b { position: absolute; top: -2px; font-size: 9px; font-weight: 700; color: #ffe0b2; transform: translateX(4px); }
+  #time { font-family: Menlo, monospace; font-size: 12px; min-width: 96px; text-align: center; }
+  #chap { font-weight: 700; min-width: 190px; }
+  body.capture #bar { display: none; }
+</style>
+<div id="app"><div id="stage"></div>
+<div id="bar">
+  <label>Demo</label><select id="selDemo"></select>
+  <label>Drone</label><select id="selDrone"><option value="lidar">LIDAR</option><option value="radar">RADAR</option><option value="eo">EO/IR</option></select>
+  <label>UGV</label><select id="selUgv"><option value="light">light</option><option value="logistics">logistics</option></select>
+  <button id="bPrev" title="previous chapter (↑)">⏮</button>
+  <button id="bBack" title="back 5 s (←)">−5s</button>
+  <button id="bPlay" class="play" title="play / pause (space)">⏸</button>
+  <button id="bFwd" title="forward 5 s (→)">+5s</button>
+  <button id="bNext" title="next chapter (↓)">Next chapter ⏭</button>
+  <div id="scrubwrap"><div id="marks"></div><input id="scrub" type="range" min="0" max="66" step="0.05" value="0"></div>
+  <span id="time">00:00 / 01:06</span>
+  <span id="chap"></span>
+  <label>Speed</label><select id="selSpeed"><option>0.5×</option><option selected>1×</option><option>1.5×</option><option>2×</option></select>
+  <button id="bFull" title="full screen (f)">⛶</button>
+</div></div>
+<script>
+// The scene is a pure function of time: render(t) draws the frame at t seconds.
+// ?t=12.5 freezes a frame; ?capture hides the player; capture.py can call
+// window.renderAt(t). Same engine as the grid-monitoring animation.
+
+// Mender UI theme (mendersoftware/gui: themes/Mender/common.js + light.js)
+const C = {
+  navy: '#337a87',                 // palette.primary.main
+  navy2: '#679ba5',                // palette.text.link
+  tint: '#e6f2f1',                 // grey[300]
+  tint2: '#d4e9e7',                // grey[50]
+  ink: 'rgba(10, 10, 11, 0.78)',   // palette.text.primary
+  gray: 'rgba(0, 0, 0, 0.54)',     // palette.text.secondary
+  lgray: '#e9e9e9',                // grey[500]
+  plum: '#5d0f43',                 // palette.secondary.main
+  brand: '#015969',                // brand.mender
+  ok: '#009e73',                   // palette.success.main
+  bad: '#ab1000',                  // palette.error.main
+  warn: '#ed6c02',                 // MUI warning.main (theme default)
+  warnText: '#8a3e00',
+  amber: '#ffe0b2',                // MUI warning.light
+  white: '#FFFFFF',
+};
+const FONT = 'Lato, "Helvetica Neue", Arial, sans-serif';
+const MENDER_LOGO = '<path d="M52.1 12.7c0-.5.1-.8.3-1.1.1-.3.4-.6.7-.8.2-.1.6-.3.9-.3.4-.1.8-.1 1.1-.1.7 0 1.2 0 1.5.1.4 0 .7.2 1 .4.2.3.4.6.6 1.1.1.5.3 1.1.4 1.9l1.2 6.8v.3c0 .1.1.2.1.4 0 .1.1.2.1.3 0 .1.1.1.1.1s.1 0 .1-.1c.1-.1.1-.2.1-.3 0-.2.1-.3.1-.4 0-.1.1-.2.1-.2l1.1-6.9c.1-.8.2-1.5.4-1.9.1-.5.3-.9.6-1.1.2-.2.6-.4 1-.4.3-.1.9-.1 1.5-.1.9 0 1.6.1 2.2.5.6.3.8.9.8 1.7v12.3c0 .1 0 .2-.2.2h-2.6c-.2 0-.3-.1-.3-.2V13.5c0-.1 0-.1-.1-.1h-.2c0 .1 0 .1-.1.2v.2c0 .1-.1.2-.1.3v.3c-.1.1-.1.2-.1.3-.1.3-.2.7-.2 1-.1.4-.2.9-.4 1.5-.1.7-.3 1.5-.5 2.4-.2 1-.5 2.2-.8 3.7-.1.2-.1.5-.2.7-.1.2-.3.3-.4.5-.2.2-.5.3-.8.4-.3.1-.6.2-1.1.2-.4 0-.8-.1-1-.2-.3-.1-.5-.2-.7-.3-.1-.2-.3-.3-.4-.5 0-.2-.1-.4-.1-.5l-2.2-9.8s0-.1-.1-.2c0-.2 0-.2-.1-.3h-.1c-.1 0-.1.1-.1.2v11.4c0 .1-.1.2-.2.2h-2.7c-.1 0-.2-.1-.2-.2V12.7zm20 .8c0-.9.2-1.7.8-2.3.5-.6 1.2-.8 2.2-.8h7.3c.2 0 .3 0 .3.2v2.2c0 .2-.1.2-.2.2h-7.1c-.2 0-.2.1-.2.2V16c0 .2 0 .2.2.2h6.5c.2 0 .3.1.3.2v2.4c0 .1-.1.2-.3.2h-6.5c-.2 0-.2.1-.2.2v3c0 .1 0 .2.2.2h7.1c.1 0 .2.1.2.2v2.3c0 .1-.1.2-.2.2h-8.3c-.3 0-.5-.1-.8-.2-.2-.2-.5-.3-.7-.5-.2-.2-.3-.5-.5-.7-.1-.3-.1-.5-.1-.8v-9.4zm14.3-.1c0-.6 0-1 .1-1.4.1-.4.3-.7.6-.9.2-.3.5-.5.9-.6.4-.1.9-.1 1.6-.1.9 0 1.5.1 1.9.4.4.2.7.6.8 1.1L95.2 22c0 .2.1.2.2.2s.2 0 .2-.2V10.6c0-.2 0-.2.2-.2h2.7c.1 0 .2 0 .2.2v12.1c0 .3-.1.6-.2.8-.1.3-.3.6-.5.8-.2.2-.4.4-.6.5-.3.2-.6.3-.9.3h-2c-.1 0-.3-.1-.5-.2s-.4-.2-.5-.3c-.2-.2-.4-.3-.5-.5l-.3-.6-2.9-10.2c0-.1-.1-.1-.2-.1s-.1 0-.1.1v11.6c0 .1-.1.2-.2.2h-2.7c-.1 0-.2-.1-.2-.2V13.4zm16.2 11.5V10.6c0-.2.1-.2.2-.2h7.3c.8 0 1.5.1 2.1.4.6.3 1.1.7 1.5 1.2.4.5.7 1 .8 1.6.2.6.3 1.3.3 1.9v4.9c0 .5-.1 1.1-.3 1.6-.1.6-.4 1.1-.8 1.5-.4.5-.9.9-1.5 1.1-.5.3-1.2.5-2.1.5h-7.3c-.1 0-.2-.1-.2-.2zm3.1-2.7c0 .1.1.2.2.2h3.9c.2 0 .4-.1.6-.2.3-.1.5-.2.7-.4.2-.2.3-.4.4-.6.1-.3.2-.5.2-.7V15c0-.2-.1-.5-.2-.7-.1-.3-.3-.5-.5-.7-.2-.1-.4-.3-.7-.4-.2-.1-.5-.2-.7-.2h-3.7c-.1 0-.2.1-.2.2v9zm12.9-8.7c0-.9.2-1.7.7-2.3.6-.6 1.3-.8 2.3-.8h7.3c.2 0 .3 0 .3.2v2.2c0 .2-.1.2-.3.2h-7c-.2 0-.2.1-.2.2V16c0 .2 0 .2.2.2h6.5c.2 0 .2.1.2.2v2.4c0 .1 0 .2-.2.2h-6.5c-.2 0-.2.1-.2.2v3c0 .1 0 .2.2.2h7c.2 0 .3.1.3.2v2.3c0 .1-.1.2-.3.2h-8.2c-.3 0-.5-.1-.8-.2-.3-.2-.5-.3-.7-.5-.2-.2-.3-.5-.5-.7-.1-.3-.1-.5-.1-.8v-9.4zm14.6-3.1h7.9c.4 0 .8 0 1.2.2.4.1.8.4 1.1.8.7.6 1 1.6 1.1 2.9v.4c0 1.2-.2 2.1-.5 2.7-.2.2-.4.5-.6.7-.2.2-.5.5-.9.6v.1c-.1 0-.1.1-.1.1v.1c.4.4.6.8.7 1.1.2.3.3.6.4.9l1.2 3.5c0 .1.1.2.2.3 0 .1.1.1.1.2 0 0-.1.1-.2.1h-2.9c-.1 0-.2-.1-.3-.2-.1-.2-.2-.3-.2-.4l-1.3-3.6c-.2-.8-.6-1.2-1.2-1.3h-2.6c-.2 0-.3.1-.3.2v5.1c0 .1 0 .2-.2.2h-2.6c-.2 0-.3-.1-.3-.2V10.6c0-.2.1-.2.3-.2zm3.1 2.6c-.2 0-.3.1-.3.2v3.4c0 .1.1.2.3.2h3.9c.2 0 .4-.1.6-.3.2-.2.4-.4.5-.7.1-.3.1-.7.1-1.1v-.5c0-.2-.1-.3-.1-.4-.3-.5-.5-.7-.8-.8h-4.2z" fill="#404041"/> <path d="M10.1 30.4c0 2.8-2.3 5-5.1 5-2.7 0-5-2.2-5-5s2.3-5.1 5-5.1c2.8 0 5.1 2.3 5.1 5.1m9.4-5.1c-2.8 0-5 2.3-5 5.1s2.2 5 5 5 5.1-2.2 5.1-5-2.3-5.1-5.1-5.1m0-25.3c-2.8 0-5 2.3-5 5 0 2.8 2.2 5.1 5 5.1s5.1-2.3 5.1-5.1c0-2.7-2.3-5-5.1-5M34 25.3c-2.8 0-5.1 2.3-5.1 5.1s2.3 5 5.1 5 5-2.2 5-5-2.2-5.1-5-5.1" fill="#015969"/> <path d="M35.7 13.1V9.8c2-.7 3.3-2.6 3.3-4.8 0-2.7-2.2-5-5-5s-5.1 2.3-5.1 5c0 .5.1 1 .2 1.4L22 13.5c-.7-.4-1.6-.7-2.5-.7-1 0-1.9.3-2.7.8l-7-7c.2-.5.3-1 .3-1.6 0-2.7-2.3-5-5.1-5-2.7 0-5 2.3-5 5 0 2.2 1.4 4.1 3.3 4.8v3.3c-1.9.8-3.3 2.6-3.3 4.8 0 2.8 2.3 5 5 5 2.8 0 5.1-2.2 5.1-5 0-2.2-1.4-4-3.3-4.8V9.8c.3-.1.6-.3.8-.4l7.1 7c-.2.5-.2 1-.2 1.5 0 2.8 2.2 5 5 5s5.1-2.2 5.1-5c0-.6-.1-1.2-.3-1.7l6.9-6.9c.4.2.7.3 1 .5v3.3c-1.9.8-3.3 2.6-3.3 4.8 0 2.8 2.3 5 5.1 5s5-2.2 5-5c0-2.2-1.3-4-3.3-4.8" fill="#5D0F43"/>';
+const NS = 'http://www.w3.org/2000/svg';
+
+function el(tag, attrs = {}, parent = null, text = null) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text !== null) n.textContent = text;
+  if (parent) parent.appendChild(n);
+  return n;
+}
+function set(n, attrs) { for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; }
+const txt = (n, s) => { if (n.textContent !== s) n.textContent = s; };
+
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, p) => a + (b - a) * p;
+const ease = p => (p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2);
+const seg = (t, a, b) => ease(clamp((t - a) / (b - a)));
+const lin = (t, a, b) => clamp((t - a) / (b - a));
+const vis = (t, a, b, f = 0.4) => Math.min(lin(t, a, a + f), 1 - lin(t, b - f, b));
+function qpt(p0, p1, p2, s) {
+  const u = 1 - s;
+  return [u * u * p0[0] + 2 * u * s * p1[0] + s * s * p2[0],
+          u * u * p0[1] + 2 * u * s * p1[1] + s * s * p2[1]];
+}
+
+// ---- Stage: 1920x1080 SVG with header, caption band.
+function stage(title, subtitle, brand, brandSub) {
+  document.body.style.cssText = 'margin:0;background:#111;height:100vh;overflow:hidden;font-family:' + FONT;
+  const app = document.getElementById('stage');
+  const svg = el('svg', { viewBox: '0 0 1920 1080', width: '100%', height: '100%', 'font-family': FONT, style: 'display:block;max-height:100%;max-width:100%;margin:auto;background:#fff' }, app);
+  el('rect', { x: 0, y: 0, width: 1920, height: 1080, fill: C.white }, svg);
+  const defs = el('defs', {}, svg);
+  const sh = el('filter', { id: 'shadow', x: '-20%', y: '-20%', width: '140%', height: '140%' }, defs);
+  el('feDropShadow', { dx: 0, dy: 4, stdDeviation: 6, 'flood-color': C.navy, 'flood-opacity': 0.18 }, sh);
+  const ts = el('filter', { id: 'tshadow' }, defs);
+  el('feDropShadow', { dx: 2, dy: 2, stdDeviation: 1.5, 'flood-color': '#000', 'flood-opacity': 0.18 }, ts);
+  el('rect', { x: 0, y: 0, width: 1920, height: 10, fill: C.plum }, svg);
+  el('text', { x: 80, y: 105, 'font-size': 54, 'font-weight': 700, fill: C.navy, filter: 'url(#tshadow)' }, svg, title);
+  if (subtitle) el('text', { x: 82, y: 152, 'font-size': 28, fill: C.navy2 }, svg, subtitle);
+  // Official Mender logo (mender-server frontend: assets/img/loginlogo.svg), 145x36 viewBox
+  const lg = el('g', { transform: 'translate(1639,62) scale(1.39)' }, svg);
+  lg.innerHTML = MENDER_LOGO;
+  el('text', { x: 1840, y: 140, 'font-size': 22, fill: C.navy2, 'text-anchor': 'end' }, svg, brandSub);
+  const layer = el('g', {}, svg);
+  el('rect', { x: 0, y: 960, width: 1920, height: 120, fill: C.plum }, svg);
+  const cap = el('text', { x: 960, y: 1032, 'font-size': 36, fill: C.white, 'text-anchor': 'middle', 'font-weight': 700 }, svg);
+  return { svg, layer, defs, cap };
+}
+function caption(cap, list, t) {
+  let s = '', o = 0;
+  for (const [a, b, c] of list) if (t >= a && t < b) { s = c; o = vis(t, a, b, 0.35); }
+  if (cap.textContent !== s) { txt(cap, s); cap.setAttribute('font-size', 36); const w = cap.getComputedTextLength(); if (w > 1760) cap.setAttribute('font-size', Math.floor(36 * 1760 / w)); }
+  cap.setAttribute('opacity', o);
+}
+
+// ---- Icons --------------------------------------------------------------
+// Ambient clock for rotors/wheels: advances every frame, even while paused or held at the
+// end of a chapter, so the vehicles never freeze. In capture mode it follows t (see renderAt).
+let clock = 0;
+function drone(parent, x, y, s = 1) {
+  const g = el('g', { transform: `translate(${x},${y}) scale(${s})` }, parent);
+  const arms = el('g', {}, g);
+  const rotors = [];
+  for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    el('line', { x1: 0, y1: 0, x2: dx * 34, y2: dy * 34, stroke: C.navy, 'stroke-width': 8, 'stroke-linecap': 'round' }, arms);
+    const r = el('g', { transform: `translate(${dx * 34},${dy * 34})` }, g);
+    el('circle', { r: 20, fill: C.navy, opacity: 0.12 }, r);
+    const blade = el('path', { d: 'M-19,0 Q-10,-5 0,0 Q10,5 19,0', fill: 'none', stroke: C.navy, 'stroke-width': 4.5, 'stroke-linecap': 'round' }, r);
+    el('circle', { r: 4, fill: C.navy }, r);
+    rotors.push(blade);
+  }
+  const body = el('rect', { x: -17, y: -17, width: 34, height: 34, rx: 8, fill: C.navy }, g);
+  const payload = el('rect', { x: -9, y: 14, width: 18, height: 10, rx: 3, fill: C.navy2 }, g);
+  el('circle', { cx: 0, cy: 0, r: 6, fill: C.white }, g);
+  return {
+    g, body, arms, payload,
+    spin(t, on = true) { rotors.forEach((b, i) => b.setAttribute('transform', `rotate(${on ? (clock * 120 * (i % 3 ? 1 : -1) + i * 45) % 360 : 30 + i * 60})`)); },
+    color(c) {
+      body.setAttribute('fill', c); payload.setAttribute('fill', c);
+      arms.querySelectorAll('line').forEach(l => l.setAttribute('stroke', c));
+      rotors.forEach(b => { b.setAttribute('stroke', c); b.nextSibling.setAttribute('fill', c); b.previousSibling.setAttribute('fill', c); });
+    },
+  };
+}
+// Ground vehicle (side view): body, cabin, roof sensor mast, two wheels.
+function ugv(parent, x, y, s = 1) {
+  const g = el('g', { transform: `translate(${x},${y}) scale(${s})` }, parent);
+  const parts = [];
+  parts.push(el('rect', { x: -60, y: -22, width: 120, height: 36, rx: 8, fill: C.navy }, g));
+  parts.push(el('path', { d: 'M-10,-22 L2,-44 H44 L56,-22 Z', fill: C.navy }, g));
+  parts.push(el('rect', { x: -44, y: -52, width: 10, height: 30, rx: 3, fill: C.navy }, g));   // mast
+  parts.push(el('circle', { cx: -39, cy: -56, r: 8, fill: C.navy }, g));                          // lidar
+  const wheels = [[-36, 18], [36, 18]].map(([wx, wy]) => {
+    const w = el('g', { transform: `translate(${wx},${wy})` }, g);
+    el('circle', { r: 15, fill: C.ink }, w);
+    const spoke = el('path', { d: 'M-8,0 H8 M0,-8 V8', stroke: C.white, 'stroke-width': 3, 'stroke-linecap': 'round' }, w);
+    el('circle', { r: 4, fill: C.white }, w);
+    return spoke;
+  });
+  return {
+    g,
+    spin(t, on = true) { wheels.forEach(w => w.setAttribute('transform', `rotate(${on ? (clock * 200) % 360 : 0})`)); },
+    color(c) { parts.forEach(p => p.setAttribute('fill', c)); },
+  };
+}
+function pill(parent, x, y, w = 110, h = 34, fs = 20) {
+  const g = el('g', { transform: `translate(${x},${y})` }, parent);
+  const r = el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: h / 2, fill: C.tint, stroke: C.tint2, 'stroke-width': 2 }, g);
+  const tx = el('text', { x: 0, y: fs * 0.36, 'font-size': fs, 'font-weight': 700, 'text-anchor': 'middle', fill: C.navy }, g);
+  return { g, set(text, fill = C.tint, color = C.navy, stroke = C.tint2) { txt(tx, text); set(r, { fill, stroke }); tx.setAttribute('fill', color); } };
+}
+function server(parent, x, y, label, sub, w = 300, h = 220) {
+  const g = el('g', { transform: `translate(${x},${y})` }, parent);
+  el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: 18, fill: C.navy, filter: 'url(#shadow)' }, g);
+  for (let i = 0; i < 3; i++) {
+    const yy = -h / 2 + 28 + i * 36;
+    el('rect', { x: -w / 2 + 24, y: yy, width: w - 48, height: 24, rx: 5, fill: C.navy2 }, g);
+    el('circle', { cx: w / 2 - 40, cy: yy + 12, r: 5, fill: '#7CF29A' }, g);
+  }
+  el('text', { x: 0, y: h / 2 - (sub ? 50 : 24), 'font-size': 30, 'font-weight': 700, fill: C.white, 'text-anchor': 'middle' }, g, label);
+  if (sub) el('text', { x: 0, y: h / 2 - 18, 'font-size': 20, fill: C.tint2, 'text-anchor': 'middle' }, g, sub);
+  return g;
+}
+function packet(parent, color = C.navy, w = 26, h = 18) {
+  const g = el('g', { opacity: 0 }, parent);
+  el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: 4, fill: color }, g);
+  el('line', { x1: -w / 2, y1: 0, x2: w / 2, y2: 0, stroke: C.white, 'stroke-width': 2, opacity: 0.6 }, g);
+  return g;
+}
+function check(parent, x, y, r = 18, color = C.ok) {
+  const g = el('g', { transform: `translate(${x},${y})`, opacity: 0 }, parent);
+  el('circle', { r, fill: color }, g);
+  el('path', { d: `M${-r * 0.45},0 L${-r * 0.1},${r * 0.35} L${r * 0.5},${-r * 0.35}`, fill: 'none', stroke: C.white, 'stroke-width': r * 0.22, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
+  return g;
+}
+function cross(parent, x, y, r = 18, color = C.bad) {
+  const g = el('g', { transform: `translate(${x},${y})`, opacity: 0 }, parent);
+  el('circle', { r, fill: color }, g);
+  const k = r * 0.38;
+  el('path', { d: `M${-k},${-k} L${k},${k} M${k},${-k} L${-k},${k}`, stroke: C.white, 'stroke-width': r * 0.22, 'stroke-linecap': 'round' }, g);
+  return g;
+}
+</script><script>
+// ============================================================================
+// Parametric scene: build(cfg) creates everything and returns render(t).
+// cfg.drone: lidar | radar | eo · cfg.ugv: light | logistics
+// ============================================================================
+const D = 66;
+const CHAPTERS = [
+  { key: 'all',  label: 'Full story', a: 0, b: D },
+  { key: 'c1',   label: '1 · Anatomy of a drone', a: 0, b: 9 },
+  { key: 'c2',   label: '2 · Update, failure and rollback', a: 9, b: 27 },
+  { key: 'c3',   label: '3 · Fix: Test → Fix → Test', a: 27, b: 40 },
+  { key: 'c4',   label: '4 · UGV with a modular kit', a: 40, b: 54 },
+  { key: 'c5',   label: '5 · Fleet', a: 54, b: D },
+];
+const DRONES = {
+  lidar: { tail: '0142', sys: 'uas-lidar', dtype: 'quad-x-lidar', payload: 'lidar-payload', fw: 'uas-lidar-fw', label: 'LIDAR', sub: 'payload LIDAR · signed artifacts only · TPM 2.0', group: 'uas-lidar' },
+  radar: { tail: '0162', sys: 'uas-radar', dtype: 'quad-x-radar', payload: 'radar-payload', fw: 'uas-radar-fw', label: 'RADAR', sub: 'payload RADAR · signed artifacts only · TPM 2.0', group: 'uas-radar' },
+  eo:    { tail: '0182', sys: 'uas-eo',    dtype: 'quad-x-eo',    payload: 'eo-ir-payload', fw: 'uas-eoir-fw', label: 'EO/IR', sub: 'payload EO/IR · signed artifacts only · TPM 2.0', group: 'uas-eo' },
+};
+const UGVS = {
+  // Light UGV modelled on the public Lancer spec (forterra.com/lancer): FC180 compute, AutoDrive,
+  // Vektor comms (mesh / LTE / SATCOM), TerraLink C2, dual LiDAR + 4D radar + EO/IR, 10-rail UAS launcher.
+  light: { id: 'UGV-L-001', sys: 'ugv-light', label: 'ugv-light', host: 'EC-001', sub: 'Ranger XD 1500 base · Lancer-class autonomy kit', group: 'ugv-light',
+    hostLines: ['Autonomy compute · EC-001', 'FC180-class compute · hosts the Orchestrator', 'rootfs A/B · mesh / LTE / SATCOM backhaul'],
+    comps: [
+      ['AD-001', 'AD-001 · autonomy-stack', 'IPC · AutoDrive-class', 20, 'autodrive', 0, 0], ['DBW-001', 'DBW-001 · drive-by-wire', 'CAN', 30, 'dbw-fw', 0, 1],
+      ['LD-001-1', 'LD-001-1 · lidar', 'Ethernet', 40, 'ugv-lidar-fw', 0, 2], ['LD-001-2', 'LD-001-2 · lidar', 'Ethernet', 40, 'ugv-lidar-fw', 0, 3],
+      ['RD-001', 'RD-001 · radar-4d', 'Ethernet', 41, 'ugv-radar-fw', 0, 4], ['CAM-001', 'CAM-001 · eo-ir', 'Ethernet', 42, 'ugv-eoir-fw', 1, 0],
+      ['CM-001', 'CM-001 · comms-module', 'Vektor-class · mesh/LTE/SATCOM', 50, 'vektor', 1, 1],
+      ['C2-001', 'C2-001 · c2-agent', 'IPC · TerraLink-class · TAK', 60, 'terralink', 1, 2], ['LCH-001', 'LCH-001 · uas-launcher', 'CAN · 10-rail effector', 70, 'launcher-fw', 1, 3]],
+    rows: [['autonomy-compute', 'ec-os', 10], ['autonomy-stack', 'autodrive', 20], ['drive-by-wire', 'dbw-fw', 30], ['lidar', 'ugv-lidar-fw', 40], ['radar-4d', 'ugv-radar-fw', 41],
+      ['eo-ir', 'ugv-eoir-fw', 42], ['comms-module', 'vektor', 50], ['c2-agent', 'terralink', 60], ['uas-launcher', 'launcher-fw', 70]] },
+  logistics: { id: 'UGV-C-001', sys: 'ugv-logistics', label: 'ugv-logistics', host: 'EC-001', sub: 'LMTV retrofit kit · leader-follower convoy', group: 'ugv-logistics',
+    hostLines: ['Autonomy compute · EC-001', 'FC180-class compute · hosts the Orchestrator', 'rootfs A/B · mesh / SATCOM backhaul'],
+    comps: [
+      ['AD-001', 'AD-001 · autonomy-stack', 'IPC · AutoDrive-class', 20, 'autodrive', 0, 0], ['DBW-001', 'DBW-001 · drive-by-wire', 'CAN', 30, 'dbw-fw', 0, 1],
+      ['LD-001', 'LD-001 · lidar', 'Ethernet', 40, 'ugv-lidar-fw', 0, 2], ['RD-001', 'RD-001 · radar-4d', 'Ethernet', 41, 'ugv-radar-fw', 0, 3],
+      ['CM-001', 'CM-001 · comms-module', 'Vektor-class · SATCOM', 50, 'vektor', 1, 0], ['MR-001', 'MR-001 · mesh-radio', 'USB · goTenna-class', 51, 'mesh-fw', 1, 1],
+      ['C2-001', 'C2-001 · c2-agent', 'IPC · TerraLink-class', 60, 'terralink', 1, 2]],
+    rows: [['autonomy-compute', 'ec-os', 10], ['autonomy-stack', 'autodrive', 20], ['drive-by-wire', 'dbw-fw', 30], ['lidar', 'ugv-lidar-fw', 40], ['radar-4d', 'ugv-radar-fw', 41],
+      ['comms-module', 'vektor', 50], ['mesh-radio', 'mesh-fw', 51], ['c2-agent', 'terralink', 60]] },
+};
+const GROUPS = [
+  { key: 'uas-lidar', n: 6, icon: 'drone' }, { key: 'uas-radar', n: 6, icon: 'drone' }, { key: 'uas-eo', n: 6, icon: 'drone' },
+  { key: 'ugv-light', n: 4, icon: 'ugv' }, { key: 'ugv-logistics', n: 4, icon: 'ugv' },
+];
+
+const { svg, layer, cap } = stage('Coordinated Updates for Autonomous Systems',
+  'ATEC demo: drones and ground vehicles as Systems — every onboard component updated as one recoverable set',
+  '', 'Orchestrator · ATEC demo');
+
+function schedule(t0, order, dur, gap, failIdx = -1, rbDur = 0.5) {
+  const win = {}; let t = t0;
+  order.forEach((id, i) => { if (failIdx >= 0 && i > failIdx) return; win[id] = [t, t + dur]; t += dur + gap; });
+  let rb = null, end = t;
+  if (failIdx >= 0) { rb = {}; let tr = t + 0.9; order.slice(0, failIdx).reverse().forEach(id => { rb[id] = [tr, tr + rbDur]; tr += rbDur; }); end = tr; }
+  return { win, rb, end, failId: failIdx >= 0 ? order[failIdx] : null, t0 };
+}
+function stateAt(t, S, id) {
+  if (S.rb && S.rb[id] && t >= S.rb[id][0]) return 'rolledback';
+  const w = S.win[id];
+  if (!w || t < w[0]) return 'idle';
+  if (t < w[1]) return 'installing';
+  return id === S.failId ? 'failed' : 'done';
+}
+
+function build(cfg) {
+  layer.innerHTML = '';
+  const DRN = DRONES[cfg.drone], UGC = UGVS[cfg.ugv], T = DRN.tail;
+
+  // ---------- Server
+  const SRV = [250, 290];
+  server(layer, SRV[0], SRV[1], 'Fleet Update Server', 'Hosted Mender · enterprise', 300, 185);
+  const srvSt = el('text', { x: SRV[0], y: SRV[1] + 128, 'font-size': 21, 'font-weight': 700, fill: C.navy2, 'text-anchor': 'middle' }, layer);
+
+  // ---------- Manifest card
+  const MAN = el('g', { transform: 'translate(52,430)', opacity: 0 }, layer);
+  // Columns: COMPONENT TYPE · CURRENT (installed on the device now) · TARGET (manifest) · ORDER
+  const MW = 492;
+  const manRect = el('rect', { x: 0, y: 0, width: MW, height: 500, rx: 16, fill: C.white, stroke: C.navy, 'stroke-width': 3, filter: 'url(#shadow)' }, MAN);
+  el('rect', { x: 0, y: 0, width: MW, height: 56, rx: 16, fill: C.navy }, MAN);
+  el('rect', { x: 0, y: 34, width: MW, height: 22, fill: C.navy }, MAN);
+  const manTitle = el('text', { x: 20, y: 38, 'font-size': 24, 'font-weight': 700, fill: C.white }, MAN);
+  el('text', { x: 20, y: 84, 'font-size': 15, 'font-weight': 700, fill: C.gray }, MAN, 'COMPONENT TYPE');
+  el('text', { x: 268, y: 84, 'font-size': 15, 'font-weight': 700, fill: C.gray, 'text-anchor': 'end' }, MAN, 'CURRENT');
+  el('text', { x: 390, y: 84, 'font-size': 15, 'font-weight': 700, fill: C.gray, 'text-anchor': 'end' }, MAN, 'TARGET');
+  el('text', { x: 472, y: 84, 'font-size': 15, 'font-weight': 700, fill: C.gray, 'text-anchor': 'end' }, MAN, 'ORDER');
+  const manRows = [];
+  for (let i = 0; i < 10; i++) {
+    const g = el('g', { transform: `translate(12,${96 + i * 38})` }, MAN);
+    const r = el('rect', { x: 0, y: 0, width: MW - 24, height: 32, rx: 8, fill: C.tint }, g);
+    const t1 = el('text', { x: 10, y: 22, 'font-size': 15, 'font-weight': 700, fill: C.ink }, g);
+    const tc = el('text', { x: 256, y: 22, 'font-size': 14, 'font-weight': 700, fill: C.navy2, 'text-anchor': 'end' }, g);
+    const t2 = el('text', { x: 378, y: 22, 'font-size': 14, 'font-weight': 700, fill: C.navy, 'text-anchor': 'end' }, g);
+    const t3 = el('text', { x: 460, y: 22, 'font-size': 15, fill: C.navy2, 'text-anchor': 'end' }, g);
+    manRows.push({ g, r, t1, tc, t2, t3 });
+  }
+  const manNote = el('text', { x: 20, y: 486, 'font-size': 16, fill: C.navy2 }, MAN);
+  // curOf(order) -> version installed right now on the component(s) with that order (CURRENT column).
+  function paintManifest(title, rows, activeOrder, note, fixRow = -1, curOf = () => '') {
+    txt(manTitle, title); txt(manNote, note);
+    const hgt = 96 + rows.length * 38 + 44; manRect.setAttribute('height', hgt); manNote.setAttribute('y', hgt - 16);
+    manRows.forEach((r, i) => {
+      const row = rows[i]; r.g.setAttribute('opacity', row ? 1 : 0); if (!row) return;
+      const cur = curOf(row[2]); txt(r.t1, row[0]); txt(r.tc, cur); txt(r.t2, row[1]); txt(r.t3, String(row[2]));
+      const hl = activeOrder && row[2] === activeOrder, fix = i === fixRow, onTarget = cur === row[1];
+      set(r.r, { fill: hl ? C.navy : fix ? '#e3f4ee' : C.tint, stroke: fix ? C.ok : 'none', 'stroke-width': fix ? 2 : 0 });
+      r.t1.setAttribute('fill', hl ? C.white : C.ink); r.tc.setAttribute('fill', hl ? C.tint2 : onTarget ? C.ok : C.warnText); r.t2.setAttribute('fill', hl ? C.white : fix ? C.ok : C.navy); r.t3.setAttribute('fill', hl ? C.tint2 : C.navy2);
+    });
+  }
+
+  // ---------- Site box
+  const SB = { x: 560, y: 210, w: 1300, h: 580 };
+  const siteBox = el('rect', { x: SB.x, y: SB.y, width: SB.w, height: SB.h, rx: 20, fill: 'none', stroke: C.navy, 'stroke-width': 3, 'stroke-dasharray': '14 9' }, layer);
+  const siteL = el('text', { x: SB.x + 24, y: SB.y - 14, 'font-size': 24, 'font-weight': 700, fill: C.navy }, layer);
+  const siteManifest = el('text', { x: SB.x + 24, y: SB.y + 30, 'font-size': 20, 'font-weight': 700, fill: C.navy2 }, layer);
+  const siteStatus = el('text', { x: SB.x + SB.w - 24, y: SB.y + 30, 'font-size': 20, 'font-weight': 700, fill: C.navy2, 'text-anchor': 'end' }, layer);
+
+  function hostBox(parent, cx, cy, lines) {
+    const g = el('g', { transform: `translate(${cx},${cy})` }, parent);
+    const box = el('rect', { x: -175, y: -78, width: 350, height: 156, rx: 14, fill: C.navy, filter: 'url(#shadow)' }, g);
+    el('text', { x: -153, y: -40, 'font-size': 23, 'font-weight': 700, fill: C.white }, g, lines[0]);
+    el('text', { x: -153, y: -13, 'font-size': 16, fill: C.tint2 }, g, lines[1]);
+    el('text', { x: -153, y: 10, 'font-size': 16, fill: C.tint2 }, g, lines[2]);
+    const p = pill(g, -90, 50, 160, 32, 18);
+    const ob = el('g', { transform: 'translate(133,56)' }, g);
+    el('rect', { x: -42, y: -14, width: 84, height: 28, rx: 14, fill: C.amber }, ob);
+    el('text', { x: 0, y: 6, 'font-size': 16, 'font-weight': 700, fill: C.warnText, 'text-anchor': 'middle' }, ob, 'order 10');
+    const ck = check(g, 22, 50, 15), xk = cross(g, 22, 50, 15);
+    const note = el('text', { x: 46, y: 56, 'font-size': 15, 'font-weight': 700, fill: C.tint2 }, g);
+    return { g, box, p, ck, xk, note, host: true, cx, cy };
+  }
+  function compBox(parent, cx, cy, name, sub, order, w = 300, h = 92) {
+    const g = el('g', { transform: `translate(${cx},${cy})` }, parent);
+    const box = el('rect', { x: -w / 2, y: -h / 2, width: w, height: h, rx: 12, fill: C.white, stroke: C.navy, 'stroke-width': 3, filter: 'url(#shadow)' }, g);
+    el('text', { x: -w / 2 + 16, y: -h / 2 + 30, 'font-size': 19, 'font-weight': 700, fill: C.ink }, g, name);
+    el('text', { x: -w / 2 + 16, y: -h / 2 + 52, 'font-size': 14, fill: C.gray }, g, sub);
+    const rowY = h / 2 - 20;                       // bottom row: pill · check · note
+    const note = el('text', { x: 38, y: rowY + 5, 'font-size': 14, 'font-weight': 700, fill: C.navy2 }, g);
+    const p = pill(g, -w / 2 + 16 + 68, rowY, 136, 28, 15);
+    const ob = el('g', { transform: `translate(${w / 2 - 44},${-h / 2 + 46})` }, g);   // on the bus row, right
+    el('rect', { x: -36, y: -12, width: 72, height: 24, rx: 12, fill: C.amber }, ob);
+    el('text', { x: 0, y: 5, 'font-size': 14, 'font-weight': 700, fill: C.warnText, 'text-anchor': 'middle' }, ob, 'order ' + order);
+    const ck = check(g, 18, rowY, 13), xk = cross(g, 18, rowY, 13);
+    return { g, box, p, ck, xk, note, cx, cy };
+  }
+  function systemView(spec) {
+    const g = el('g', { opacity: 0 }, layer);
+    const host = hostBox(g, 770, 330, spec.hostLines);
+    Object.assign(host, { id: spec.hostId, from: spec.hostFrom, to: spec.hostTo, order: 10 });
+    const icon = spec.icon(g, 770, 590, spec.iconScale);
+    el('text', { x: 770, y: 728, 'font-size': 20, 'font-weight': 700, fill: C.navy, 'text-anchor': 'middle' }, g, spec.iconLabel);
+    el('text', { x: 770, y: 754, 'font-size': 15, fill: C.gray, 'text-anchor': 'middle' }, g, spec.iconSub);
+    const comps = spec.comps.map(c => {
+      const cx = c.col === 0 ? 1280 : 1640, cy = spec.rowY(c.row);
+      const b = compBox(g, cx, cy, c.name, c.sub, c.order, 300, spec.boxH);
+      Object.assign(b, { id: c.id, from: c.from, to: c.to, order: c.order });
+      b.bus = { line: el('path', { d: `M${host.cx + 175},${host.cy + (c.col === 0 ? -20 : 20)} L${cx - 150},${cy}`, stroke: C.tint2, 'stroke-width': 5, fill: 'none' }, g),
+        from: [host.cx + 175, host.cy + (c.col === 0 ? -20 : 20)], to: [cx - 150, cy] };
+      return b;
+    });
+    comps.forEach(c => g.insertBefore(c.bus.line, g.firstChild));
+    return { g, host, icon, comps, all: [host, ...comps], pk: packet(g, C.navy2, 20, 14), order: [host.id, ...comps.map(c => c.id)] };
+  }
+
+  const DR = systemView({
+    hostId: `MC-${T}`, hostFrom: 'mc-os-v1', hostTo: 'mc-os-v2',
+    hostLines: [`Mission computer · MC-${T}`, 'runs mender-client + Orchestrator · rootfs A/B', 'tactical LTE / SATCOM · outbound HTTPS'],
+    icon: drone, iconScale: 2.4, iconLabel: `UAS-${T} · ${DRN.dtype}`, iconSub: DRN.sub, boxH: 92, rowY: r => 300 + r * 118,
+    comps: [
+      { id: `FC-${T}`, name: `FC-${T} · flight-controller`, sub: 'UART', order: 20, from: 'fc-fw-v1', to: 'fc-fw-v2', col: 0, row: 0 },
+      { id: `ESC-${T}`, name: `ESC-${T}-1..4 · esc ×4`, sub: 'CAN · motor controllers', order: 25, from: 'esc-fw-v1', to: 'esc-fw-v2', col: 0, row: 1 },
+      { id: `NAV-${T}`, name: `NAV-${T} · gnss-ins`, sub: 'UART', order: 30, from: 'nav-fw-v1', to: 'nav-fw-v2', col: 0, row: 2 },
+      { id: `DL-${T}`, name: `DL-${T} · datalink-radio`, sub: 'Ethernet', order: 40, from: 'dl-fw-v1', to: 'dl-fw-v2', col: 0, row: 3 },
+      { id: `BMS-${T}`, name: `BMS-${T} · battery-mgmt`, sub: 'SMBus', order: 50, from: 'bms-fw-v1', to: 'bms-fw-v2', col: 1, row: 0 },
+      { id: `PL-${T}`, name: `PL-${T} · ${DRN.payload}`, sub: 'Ethernet · defines the drone type', order: 60, from: `${DRN.fw}-v1`, to: `${DRN.fw}-v2`, col: 1, row: 1 },
+      { id: `KIN-${T}`, name: `KIN-${T} · kinetic-system`, sub: 'CAN · effector / release', order: 70, from: 'kin-fw-v1', to: 'kin-fw-v2', col: 1, row: 2 },
+    ],
+  });
+  const UG = systemView({
+    hostId: UGC.host, hostFrom: 'ec-os-v1', hostTo: 'ec-os-v2', hostLines: UGC.hostLines,
+    icon: ugv, iconScale: 1.6, iconLabel: `${UGC.id} · ${UGC.label}`, iconSub: UGC.sub, boxH: 88, rowY: r => 290 + r * 104,
+    comps: UGC.comps.map(([id, name, sub, order, fw, col, row]) => ({ id, name, sub, order, from: `${fw}-v1`, to: `${fw}-v2`, col, row })),
+  });
+  const DR_ROWS_V2 = [['mission-computer', 'mc-os-v2', 10], ['flight-controller', 'fc-fw-v2', 20], ['esc', 'esc-fw-v2', 25], ['gnss-ins', 'nav-fw-v2', 30],
+    ['datalink-radio', 'dl-fw-v2', 40], ['battery-mgmt', 'bms-fw-v2', 50], [DRN.payload, `${DRN.fw}-v2`, 60], ['kinetic-system', 'kin-fw-v2', 70]];
+  const DR_ROWS_V21 = DR_ROWS_V2.map(([n, v, o]) => [n, v.replace('v2', 'v2.1'), o]);
+  const UG_ROWS = UGC.rows.map(([n, v, o]) => [n, `${v}-v2`, o]);
+
+  // ---------- Fleet strip
+  const FLEET = el('g', { opacity: 0 }, layer);
+  el('text', { x: 597, y: 812, 'font-size': 21, 'font-weight': 700, fill: C.navy }, FLEET, 'Fleet · 26 Systems in 5 dynamic groups (by system_type) · 2 standard ground stations');
+  const minis = []; let fx = 600;
+  GROUPS.forEach(grp => {
+    el('text', { x: fx + (grp.n * 42) / 2 - 12, y: 842, 'font-size': 15, 'font-weight': 700, fill: C.navy2, 'text-anchor': 'middle' }, FLEET, grp.key);
+    for (let i = 0; i < grp.n; i++) {
+      const x = fx + i * 42, y = 880;
+      const ic = grp.icon === 'drone' ? drone(FLEET, x, y, 0.4) : ugv(FLEET, x, y + 2, 0.36);
+      minis.push({ grp: grp.key, i, ic, p: pill(FLEET, x, y + 40, 38, 20, 12), ck: check(FLEET, x + 15, y - 18, 8) });
+    }
+    fx += grp.n * 42 + 30;
+  });
+  const counter = el('text', { x: 70, y: 500, 'font-size': 30, 'font-weight': 700, fill: C.navy }, layer);
+  const counter2 = el('text', { x: 70, y: 540, 'font-size': 20, fill: C.navy2 }, layer);
+  const counter3 = el('text', { x: 70, y: 572, 'font-size': 20, fill: C.navy2 }, layer);
+  const pkManifest = packet(layer);
+
+  // ---------- Schedules
+  const S1 = schedule(9.0, DR.order, 1.25, 0.2, 6);        // v2: fails at the payload
+  const S2 = schedule(30.4, DR.order, 0.75, 0.15);        // v2.1: all commit
+  const S3 = schedule(44.6, UG.order, UG.order.length > 8 ? 0.55 : 0.7, 0.12);
+  const FADE = [40.0, 40.7];                       // drone out, then UGV in
+  const PL = `PL-${T}`;
+
+  function paint(t, box, st, vFrom, vTo, showCheck, settled = false) {
+    box.ck.setAttribute('opacity', 0); box.xk.setAttribute('opacity', 0);
+    const isHost = !!box.host, strokeIdle = isHost ? 'none' : C.navy;
+    if (isHost) txt(box.note, '');
+    if (st === 'idle') { box.p.set(vFrom, C.tint, C.navy); if (!isHost) txt(box.note, ''); set(box.box, { stroke: strokeIdle, 'stroke-width': isHost ? 0 : 3 }); return; }
+    if (st === 'installing') {
+      box.p.set(vTo + ' …', C.white, C.navy, C.navy); if (!isHost) txt(box.note, 'installing…'); box.note.setAttribute('fill', C.navy2);
+      set(box.box, { stroke: isHost ? C.white : C.navy, 'stroke-width': 3 + 3 * (0.5 + 0.5 * Math.sin(t * 9)) }); return;
+    }
+    if (st === 'done') {
+      box.p.set(vTo, C.navy, C.white, isHost ? C.white : C.navy); if (!isHost) txt(box.note, 'updated'); box.note.setAttribute('fill', C.navy2);
+      set(box.box, { stroke: strokeIdle, 'stroke-width': isHost ? 0 : 3 }); if (showCheck) box.ck.setAttribute('opacity', 1); return;
+    }
+    if (st === 'failed') {
+      // While the rollback runs: the rejected version in red. Once settled, the component is
+      // back on its previous version (it never committed v2) and the red mark is the trace.
+      if (settled) { box.p.set(vFrom, '#fff3e6', C.warnText, C.warn); txt(box.note, 'failed · kept v1'); }
+      else { box.p.set(vTo, '#f7e7e5', C.bad, C.bad); txt(box.note, 'commit failed'); }
+      box.note.setAttribute('fill', C.bad);
+      set(box.box, { stroke: C.bad, 'stroke-width': settled ? 3 : 4 }); box.xk.setAttribute('opacity', 1); return;
+    }
+    box.p.set(vFrom, '#fff3e6', C.warnText, C.warn); if (!isHost) txt(box.note, 'rolled back'); box.note.setAttribute('fill', C.warnText);
+    set(box.box, { stroke: C.warn, 'stroke-width': 3 });
+  }
+  function paintSystem(t, V, S, showCheck, toMap = v => v) {
+    let busy = null;
+    V.all.forEach(b => { const st = stateAt(t, S, b.id); paint(t, b, st, b.from, toMap(b.to), showCheck && st === 'done', t >= S.end); if (st === 'installing' && !b.host) busy = b; });
+    V.comps.forEach(c => c.bus.line.setAttribute('stroke', c === busy ? C.navy : C.tint2));
+    if (busy) { const s = (t * 1.6) % 1; set(V.pk, { opacity: 1, transform: `translate(${lerp(busy.bus.from[0], busy.bus.to[0], s)},${lerp(busy.bus.from[1], busy.bus.to[1], s)})` }); }
+    else V.pk.setAttribute('opacity', 0);
+  }
+  const activeOrder = (t, V, S) => { const b = V.all.find(b => stateAt(t, S, b.id) === 'installing'); return b ? b.order : 0; };
+  // Version currently installed for a manifest row (all components of that order must have committed).
+  const currentOf = (t, V, S, toMap = v => v) => order => { const cs = V.all.filter(b => b.order === order); if (!cs.length) return ''; return cs.every(b => stateAt(t, S, b.id) === 'done') ? toMap(cs[0].to) : cs[0].from; };
+
+  const caps = [
+    [0, 4.2, 'A drone is a System: the mission computer and every onboard component are managed as one set'],
+    [4.2, 7.0, 'A Manifest declares the target version and update order for every component type'],
+    [7.0, 9.0, 'The mission computer — the only component with connectivity — receives the deployment over outbound HTTPS'],
+    [9.0, 11.8, 'Order 10: the mission computer updates first (A/B rootfs)'],
+    [11.8, 18.0, 'Then each component over its own bus, strictly in manifest order'],
+    [18.0, 20.3, `The ${DRN.label} payload fails to commit`],
+    [20.3, 24.0, 'The Orchestrator rolls every updated component back — no half-applied update ever flies'],
+    [24.0, 27.0, `The server records the failure and the culprit; UAS-${T} is back on v1 — intact and operational`],
+    [27.0, 30.4, `Fix: a new manifest, ${DRN.sys}-v2.1, with corrected payload firmware`],
+    [30.4, 37.8, 'Test again: the same ordered process — this time every component commits'],
+    [37.8, 40.0, `UAS-${T} is consistent on ${DRN.sys}-v2.1: mission-ready`],
+    [40.0, 43.2, 'Same model on the ground: the autonomy compute hosts the Orchestrator; sensors, comms, C2, effectors are components'],
+    [43.2, 51.6, `${UGC.sys}-v2 rolls through the modular kit in order: stack, drive-by-wire, perception, comms, C2${cfg.ugv === 'light' ? ', launcher' : ''}`],
+    [51.6, 54.0, `The vehicle is consistent: one versioned state, ${UGC.sys}-v2`],
+    [54.0, 56.8, `Fleet view: 26 Systems in 5 groups — the other ${cfg.drone === 'lidar' ? 'drone types' : 'drone types'} and UGVs are untouched and mission-ready`],
+    [56.8, 61.5, `Phase 2: the fixed manifest rolls to the rest of the ${DRN.label} group; ${UGC.sys}-v2 to the other ${UGC.label} vehicles`],
+    [61.5, D, 'Known baselines · ordered delivery · automatic rollback · continued availability · full audit — Test → Fix → Test'],
+  ];
+
+  function render(t) {
+    const dOn = Math.min(seg(t, 0.2, 1.0), 1 - seg(t, FADE[0], FADE[1]));
+    const uOn = seg(t, FADE[1], FADE[1] + 0.7);
+    DR.g.setAttribute('opacity', dOn); UG.g.setAttribute('opacity', uOn);
+    [siteBox, siteL, siteManifest, siteStatus].forEach(n => n.setAttribute('opacity', Math.max(dOn, uOn)));
+    const inDrone = t < FADE[1], inRun2 = t >= 27.0;
+    const dr1Done = t >= S1.end, dr2Done = t >= S2.end, ugDone = t >= S3.end;
+
+    if (inDrone) {
+      paintSystem(t, DR, inRun2 ? S2 : S1, inRun2 && dr2Done && t < 40, inRun2 ? v => v.replace(/-v2$/, '-v2.1') : v => v);
+      const failing = t >= S1.win[PL][1] && t < S1.end;
+      // Amber only while the failure/rollback is in progress; after the rollback the drone is a
+      // normal, operational v1 drone again (the restored pills stay amber as the trace).
+      DR.icon.color(inRun2 ? (dr2Done ? C.ok : C.navy) : (failing ? C.warn : C.navy));
+      txt(siteL, `UAS-${T} · System device (tier: system) · system_type: ${DRN.sys}`);
+      const mf = inRun2 && dr2Done ? `${DRN.sys}-v2.1` : `${DRN.sys}-v1`;
+      txt(siteManifest, 'installed manifest: ' + mf); siteManifest.setAttribute('fill', mf.endsWith('v2.1') ? C.ok : C.navy2);
+      // After the rollback the drone is mission-ready again on v1: a rollback restores a known-good state.
+      const rolledBack = (dr1Done && !inRun2) || (inRun2 && t < S2.t0);
+      const ms = inRun2 ? (dr2Done ? 'mission-ready' : t >= S2.t0 ? 'updating' : 'mission-ready') : (t < S1.t0 ? 'mission-ready' : t < S1.end ? 'updating' : 'mission-ready');
+      txt(siteStatus, 'mission_status: ' + ms + (rolledBack ? `  ·  rolled back to ${DRN.sys}-v1` : '')); siteStatus.setAttribute('fill', ms === 'mission-ready' ? C.ok : C.navy2);
+      DR.icon.spin(t, ms === 'mission-ready');   // rotors only when flyable: still while updating (incl. rollback)
+      if (dr2Done && t < 40) set(siteBox, { stroke: C.ok, 'stroke-width': 3 + 2 * (0.5 + 0.5 * Math.sin(t * 5)) });
+      else if (failing || (dr1Done && !inRun2)) set(siteBox, { stroke: C.warn, 'stroke-width': 3 });
+      else set(siteBox, { stroke: C.navy, 'stroke-width': 3 });
+    } else {
+      paintSystem(t, UG, S3, ugDone);
+      UG.icon.color(ugDone ? C.ok : C.navy);
+      txt(siteL, `${UGC.id} · System device (tier: system) · system_type: ${UGC.sys}`);
+      txt(siteManifest, 'installed manifest: ' + (ugDone ? `${UGC.sys}-v2` : `${UGC.sys}-v1`)); siteManifest.setAttribute('fill', ugDone ? C.ok : C.navy2);
+      const ms = t < S3.t0 || ugDone ? 'mission-ready' : 'updating';
+      txt(siteStatus, 'mission_status: ' + ms); siteStatus.setAttribute('fill', ms === 'mission-ready' ? C.ok : C.navy2);
+      UG.icon.spin(t, ms === 'mission-ready');   // wheels still while the kit is being updated
+      if (ugDone && t < 56.8) set(siteBox, { stroke: C.ok, 'stroke-width': 3 + 2 * (0.5 + 0.5 * Math.sin(t * 5)) });
+      else set(siteBox, { stroke: C.navy, 'stroke-width': 3 });
+    }
+
+    MAN.setAttribute('opacity', seg(t, 4.2, 5.0) * (1 - seg(t, 53.6, 54.4)));
+    if (inDrone) {
+      const S = inRun2 ? S2 : S1, ao = activeOrder(t, DR, S);
+      if (!inRun2) paintManifest(`Manifest ${DRN.sys}-v2`, DR_ROWS_V2, ao, 'A failed component rolls the whole system back', -1, currentOf(t, DR, S1));
+      else paintManifest(`Manifest ${DRN.sys}-v2.1`, DR_ROWS_V21, ao, `${DRN.payload} firmware fixed · redeploy to the failed drone first`, 6, currentOf(t, DR, S2, v => v.replace(/-v2$/, '-v2.1')));
+    } else paintManifest(`Manifest ${UGC.sys}-v2`, UG_ROWS, activeOrder(t, UG, S3), 'Independent modules · one coherent manifest', -1, currentOf(t, UG, S3));
+
+    let pk = null;
+    if (t >= 7.2 && t < 9.0) pk = lin(t, 7.2, 9.0); else if (t >= 29.0 && t < 30.4) pk = lin(t, 29.0, 30.4); else if (t >= 43.2 && t < 44.6) pk = lin(t, 43.2, 44.6);
+    if (pk !== null) { const [x, y] = qpt([SRV[0] + 150, SRV[1]], [560, 240], [770 - 175, 330 - 40], ease(pk)); set(pkManifest, { opacity: 1, transform: `translate(${x},${y})` }); }
+    else pkManifest.setAttribute('opacity', 0);
+
+    const fo = seg(t, 54.0, 54.8);
+    FLEET.setAttribute('opacity', fo);
+    let nTarget = 0;
+    minis.forEach(m => {
+      let st = 'v1', col = C.navy; m.ck.setAttribute('opacity', 0);
+      if (m.grp === DRN.group) {
+        if (m.i === 2) { st = 'v2.1'; col = C.ok; m.ck.setAttribute('opacity', 1); }
+        else { const a = 56.8 + m.i * 0.55, b = a + 1.0; if (t >= b) { st = 'v2.1'; col = C.ok; m.ck.setAttribute('opacity', 1); } else if (t >= a) { st = '…'; col = C.navy2; } }
+      } else if (m.grp === UGC.group) {
+        if (m.i === 0) { st = 'v2'; col = C.ok; m.ck.setAttribute('opacity', 1); }
+        else { const a = 58.0 + m.i * 0.6, b = a + 1.0; if (t >= b) { st = 'v2'; col = C.ok; m.ck.setAttribute('opacity', 1); } else if (t >= a) { st = '…'; col = C.navy2; } }
+      }
+      if (st === 'v1') m.p.set('v1'); else if (st === '…') m.p.set('…', C.white, C.navy, C.navy); else m.p.set(st, C.navy, C.white, C.navy);
+      m.ic.color(col); m.ic.spin(t, st !== '…');
+      if (st !== '…') nTarget++;
+    });
+
+    let ss = '', sc = C.navy2;
+    if (t >= 4.2 && t < 7.2) ss = `deployment: ${DRN.sys}-v2 · scheduled`;
+    else if (t >= 7.2 && t < S1.end) ss = `deployment: ${DRN.sys}-v2 · in progress`;
+    else if (t >= S1.end && t < 27.0) { ss = `● ${DRN.sys}-v2 · failure · ${PL} reported`; sc = C.bad; }
+    else if (t >= 27.0 && t < 29.0) ss = `deployment: ${DRN.sys}-v2.1 · phase 1 (test)`;
+    else if (t >= 29.0 && t < S2.end) ss = `deployment: ${DRN.sys}-v2.1 · in progress`;
+    else if (t >= S2.end && t < 43.2) { ss = `● ${DRN.sys}-v2.1 · success · phase 1 done`; sc = C.ok; }
+    else if (t >= 43.2 && t < S3.end) ss = `deployment: ${UGC.sys}-v2 · in progress`;
+    else if (t >= S3.end && t < 56.8) { ss = `● ${UGC.sys}-v2 · success`; sc = C.ok; }
+    else if (t >= 56.8) ss = `phase 2 · ${DRN.sys}-v2.1 + ${UGC.sys}-v2 · rolling`;
+    txt(srvSt, ss); srvSt.setAttribute('fill', sc);
+    if (t >= 54.0) { txt(counter, `Systems on target: ${nTarget}/26`); txt(counter2, 'other groups untouched · still reporting inventory'); txt(counter3, t >= 61.5 ? 'audit: 4 deployments · 1 rollback · 0 half-applied' : ''); }
+    else { txt(counter, ''); txt(counter2, ''); txt(counter3, ''); }
+    [counter, counter2, counter3].forEach(n => n.setAttribute('opacity', fo));
+    caption(cap, caps, t);
+  }
+  return render;
+}
+
+// ============================================================================
+// Player: demo (chapter) · variants · play/pause · ±5 s · scrub · speed
+// ============================================================================
+const q = new URLSearchParams(location.search);
+const cfg = { drone: q.get('drone') || 'lidar', ugv: q.get('ugv') || 'light' };
+let render = build(cfg);
+window.DURATION = D; window.renderAt = t => { clock = t; return render(t); };
+
+const $ = id => document.getElementById(id);
+const selDemo = $('selDemo'), scrub = $('scrub'), timeEl = $('time'), chapEl = $('chap'), bPlay = $('bPlay');
+CHAPTERS.forEach(c => { const o = document.createElement('option'); o.value = c.key; o.textContent = c.label; selDemo.appendChild(o); });
+CHAPTERS.slice(1).forEach(c => { const m = document.createElement('i'); m.style.left = (c.a / D * 100) + '%'; $('marks').appendChild(m);
+  const b = document.createElement('b'); b.style.left = (c.a / D * 100) + '%'; b.textContent = c.label.split(' ')[0]; $('marks').appendChild(b); });
+$('selDrone').value = cfg.drone; $('selUgv').value = cfg.ugv;
+
+// ?t=<s> opens paused on that frame; ?loop restarts the range instead of holding the last frame.
+let t = q.has('t') ? parseFloat(q.get('t')) : 0, playing = !q.has('t') && !q.has('capture'), speed = 1, range = [0, D], last = performance.now();
+const loop = q.has('loop');
+if (q.has('capture')) document.body.classList.add('capture');
+const chapterAt = x => CHAPTERS.slice(1).find(c => x >= c.a && x < c.b) || CHAPTERS[CHAPTERS.length - 1];
+const fmt = x => `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(Math.floor(x % 60)).padStart(2, '0')}`;
+function setRange(key) { const c = CHAPTERS.find(c => c.key === key) || CHAPTERS[0]; range = [c.a, c.b]; selDemo.value = c.key; if (t < range[0] || t >= range[1]) t = range[0]; }
+function seek(x) { t = clamp(x, 0, D - 0.001); draw(); }
+function draw() {
+  render(t); scrub.value = t; txt(timeEl, `${fmt(t)} / ${fmt(D)}`);
+  txt(chapEl, chapterAt(t).label); bPlay.textContent = playing ? '⏸' : '▶';
+  $('bNext').classList.toggle('hot', !playing && t >= range[1] - 0.01 && selDemo.value !== 'all');
+}
+function tick(now) {
+  const dt = (now - last) / 1000; last = now; clock += dt;
+  if (playing) {
+    t += dt * speed;
+    // End of the selected range: hold the last frame (live demo) unless ?loop (kiosk).
+    if (t >= range[1]) { if (loop) t = range[0]; else { t = range[1] - 0.001; playing = false; } }
+  }
+  draw(); requestAnimationFrame(tick);
+}
+selDemo.onchange = e => { setRange(e.target.value); t = range[0]; playing = true; };
+$('selDrone').onchange = e => { cfg.drone = e.target.value; render = build(cfg); draw(); };
+$('selUgv').onchange = e => { cfg.ugv = e.target.value; render = build(cfg); draw(); };
+$('selSpeed').onchange = e => { speed = parseFloat(e.target.value); };  // '1.5×' -> 1.5
+// Play at the held last frame restarts the range.
+function togglePlay() { if (!playing && t >= range[1] - 0.01) t = range[0]; playing = !playing; }
+bPlay.onclick = () => { togglePlay(); draw(); };
+$('bBack').onclick = () => seek(t - 5); $('bFwd').onclick = () => seek(t + 5);
+// Chapter navigation. With a single chapter selected the selection follows (so ⏭ at the held
+// last frame plays the next chapter); in Full story it just seeks. Always resumes playback.
+const CH = CHAPTERS.slice(1);
+function goChapter(c) {
+  if (selDemo.value !== 'all') { range = [c.a, c.b]; selDemo.value = c.key; }
+  t = c.a; playing = true; last = performance.now(); draw();
+}
+$('bPrev').onclick = () => { const c = chapterAt(t), i = CH.indexOf(c); goChapter(t - c.a > 1.5 || i <= 0 ? c : CH[i - 1]); };
+$('bNext').onclick = () => { const i = CH.indexOf(chapterAt(t)); goChapter(CH[(i + 1) % CH.length]); };
+$('bFull').onclick = () => { const a = $('app'); document.fullscreenElement ? document.exitFullscreen() : a.requestFullscreen(); };
+scrub.oninput = e => seek(parseFloat(e.target.value));
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') e.target.blur();
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  else if (e.code === 'ArrowLeft') seek(t - 5); else if (e.code === 'ArrowRight') seek(t + 5);
+  else if (e.code === 'ArrowUp') { e.preventDefault(); $('bPrev').click(); } else if (e.code === 'ArrowDown') { e.preventDefault(); $('bNext').click(); }
+  else if (e.key === 'f') $('bFull').click();
+  else if (e.key >= '1' && e.key <= '5') { setRange('c' + e.key); t = range[0]; playing = true; }
+  else if (e.key === '0') { setRange('all'); }
+  draw();
+});
+setRange(q.get('demo') || 'all');
+draw();
+if (!q.has('capture')) requestAnimationFrame(tick);
+</script></body></html>

@@ -151,7 +151,7 @@ rm -f "$PAYLOAD_FILE"
 TOTAL=$(find "$OUTPUT_DIR" -name "*.mender" | wc -l | tr -d ' ')
 FIRST_DEVICE=$(echo "$DEVICE_TYPES" | awk '{print $1}')
 echo "=== Summary ==="
-echo "Created artifacts in $OUTPUT_DIR"
+echo "Created $TOTAL artifacts in $OUTPUT_DIR"
 echo ""
 if [ -n "$MENDER_PAT" ]; then
     echo "Uploaded to $MENDER_SERVER as each artifact was created."

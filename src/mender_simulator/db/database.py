@@ -47,6 +47,7 @@ class DatabaseManager:
                 auth_token TEXT,
                 preauthorized INTEGER NOT NULL DEFAULT 0,
                 inventory_data TEXT,
+                components_data TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 last_poll TEXT
@@ -73,6 +74,18 @@ class DatabaseManager:
                 ON deployment_status(device_id);
         """)
         await self._connection.commit()
+        await self._migrate_schema()
+
+    async def _migrate_schema(self) -> None:
+        """Apply additive migrations to databases created by older versions."""
+        async with self._connection.execute("PRAGMA table_info(devices)") as cursor:
+            columns = {row["name"] async for row in cursor}
+        if "components_data" not in columns:
+            await self._connection.execute(
+                "ALTER TABLE devices ADD COLUMN components_data TEXT"
+            )
+            await self._connection.commit()
+            logger.info("Migrated devices table: added components_data column")
 
         # Migrate existing DBs: add preauthorized column if missing
         async with self._connection.execute(
@@ -95,11 +108,12 @@ class DatabaseManager:
             INSERT OR REPLACE INTO devices (
                 device_id, identity_data, rsa_private_key, rsa_public_key,
                 industry_profile, current_status, auth_token, preauthorized,
-                inventory_data, created_at, updated_at, last_poll
+                inventory_data, components_data, created_at, updated_at, last_poll
             ) VALUES (
                 :device_id, :identity_data, :rsa_private_key, :rsa_public_key,
                 :industry_profile, :current_status, :auth_token, :preauthorized,
-                :inventory_data, :created_at, :updated_at, :last_poll
+                :inventory_data, :components_data, :created_at, :updated_at,
+                :last_poll
             )
         """,
             data,
@@ -126,7 +140,8 @@ class DatabaseManager:
     async def get_devices_by_industry(self, industry: str) -> List[Device]:
         """Retrieve all devices for a specific industry profile."""
         async with self._connection.execute(
-            "SELECT * FROM devices WHERE industry_profile = ?", (industry,)
+            "SELECT * FROM devices WHERE industry_profile = ? ORDER BY device_id",
+            (industry,),
         ) as cursor:
             rows = await cursor.fetchall()
         return [Device.from_dict(dict(row)) for row in rows]

@@ -33,6 +33,7 @@ from .utils.config import load_config, get_enabled_industries, Config
 from .utils.crypto import generate_rsa_keypair
 from .simulation.profiles import IndustryProfile
 from .simulation.device_simulator import DeviceSimulator
+from .simulation.system_simulator import SystemDeviceSimulator
 from .client.auth import AuthClient
 from .client.inventory import InventoryClient
 from .client.preauth import PreauthClient
@@ -218,6 +219,21 @@ class DeviceWorker:
                 self._loop.call_soon_threadsafe(simulator.force_poll)
 
 
+def _device_index(device_id: str) -> int:
+    """Extract the numeric index embedded in a device_id.
+
+    Device ids are built as ``{prefix}-{profile}-{index:06d}`` (see
+    ``_create_devices``), so the index is the trailing numeric segment. Used
+    to keep component generation and new-device numbering aligned with each
+    device's real index rather than its position in a list.
+    """
+    tail = device_id.rsplit("-", 1)[-1]
+    try:
+        return int(tail)
+    except ValueError:
+        return 0
+
+
 class FleetOrchestrator:
     """Orchestrates the fleet of simulated devices."""
 
@@ -345,10 +361,29 @@ class FleetOrchestrator:
             active_devices = existing[:target_count]
             excess_devices = existing[target_count:]
 
+            simulator_cls = (
+                SystemDeviceSimulator
+                if industry_config.tier == "system"
+                else DeviceSimulator
+            )
+
             for device in active_devices:
                 device.inventory_data.pop("decommission", None)
+                # Backfill components for devices persisted before the industry
+                # became tier: system (or before this feature existed). Use the
+                # device's own index (embedded in its device_id), NOT its
+                # position in the list — otherwise component ids desync from the
+                # device identity when the list is sparse/reordered.
+                if industry_config.tier == "system" and not device.components_data:
+                    device.components_data = profile.generate_components(
+                        _device_index(device.device_id)
+                    )
+                    logger.info(
+                        f"Device {device.device_id}: backfilled "
+                        f"{len(device.components_data)} components"
+                    )
                 await self.db.save_device(device)
-                simulator = DeviceSimulator(device, profile, self.config, self.db)
+                simulator = simulator_cls(device, profile, self.config, self.db)
                 self.simulators.append(simulator)
 
             if excess_devices:
@@ -358,13 +393,22 @@ class FleetOrchestrator:
                 )
                 await self._decommission_excess_devices(excess_devices)
 
-            # Create new devices if needed
+            # Create new devices if needed. Number them from the highest
+            # existing index + 1 (NOT existing_count) so that after churn
+            # (decommission then grow) a new device can never reuse a
+            # surviving device's id and overwrite it via INSERT OR REPLACE.
             if existing_count < target_count:
+                next_index = (
+                    max(
+                        (_device_index(d.device_id) for d in active_devices), default=-1
+                    )
+                    + 1
+                )
                 new_devices = await self._create_devices(
-                    profile, target_count - existing_count, existing_count
+                    profile, target_count - existing_count, next_index
                 )
                 for device in new_devices:
-                    simulator = DeviceSimulator(device, profile, self.config, self.db)
+                    simulator = simulator_cls(device, profile, self.config, self.db)
                     self.simulators.append(simulator)
 
         # Preauthorize only new (never-preauthorized) devices for
@@ -405,11 +449,14 @@ class FleetOrchestrator:
 
         try:
             for device in devices:
-                # Authenticate
+                # Authenticate (with the industry tier: a system-tier auth set
+                # only matches auth requests that declare the same tier)
+                industry_cfg = self.config.industries.get(device.industry_profile)
                 token = await auth_client.authenticate(
                     device.identity_data,
                     device.rsa_public_key,
                     device.rsa_private_key,
+                    tier=industry_cfg.tier if industry_cfg else "standard",
                 )
                 if not token:
                     logger.warning(
@@ -456,7 +503,9 @@ class FleetOrchestrator:
         async def _preauth_one(simulator: "DeviceSimulator") -> bool:
             async with sem:
                 success = await preauth_client.preauthorize_device(
-                    simulator.device.identity_data, simulator.device.rsa_public_key
+                    simulator.device.identity_data,
+                    simulator.device.rsa_public_key,
+                    tier=simulator._tier,
                 )
                 if success:
                     simulator.device.preauthorized = True
@@ -499,6 +548,13 @@ class FleetOrchestrator:
                 device_id, poll_interval=self.config.server.poll_interval
             )
 
+            # System tier: instantiate the components of this system
+            components = (
+                profile.generate_components(index)
+                if profile.config.tier == "system"
+                else {}
+            )
+
             # Create device
             device = Device(
                 device_id=device_id,
@@ -508,6 +564,7 @@ class FleetOrchestrator:
                 industry_profile=profile.name,
                 current_status="idle",
                 inventory_data=inventory,
+                components_data=components,
             )
 
             # Save to database
