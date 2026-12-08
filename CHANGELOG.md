@@ -8,6 +8,19 @@ La fuente de verdad de la versión es el archivo `VERSION` en la raíz.
 
 ## [Unreleased]
 
+### Added
+
+- Posiciones realistas para vehículos y satélites (#14): drones, UGVs y GCS
+  operan desde campos de pruebas reales (`operating_areas`) en vez de
+  ciudades; los drones despegan/aterrizan entre polls (`flight_state`,
+  `geo-alt-m`, `ground_speed_kmh`, `heading_deg`) y los UGVs circulan
+  (`drive_state`), siempre dentro de `max_radius_km` de su base y en tierra
+  mientras aplican un manifest. Nueva industria `satellite` (System:
+  OBC + ADCS + EPS + radio SDR + imager) con órbitas circulares LEO/MEO/GEO:
+  `geo-lat/lon` es el punto subsatelital recalculado en cada poll y
+  `geo-alt-m` la altitud (420 km a 35.786 km). Material:
+  `create-orchestrator-material.sh satellite`.
+
 ### Changed
 
 - Fork sincronizado con `estape11/mender-simu` `main` (#13): se integran el
