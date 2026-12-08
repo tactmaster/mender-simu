@@ -53,12 +53,18 @@ simulator.log
 .env
 .env.local
 
+# Real Mender credentials (plaintext PAT export)
+/keys
+
 # OS
 .DS_Store
 Thumbs.db
 
-# Temp config files
+# Temp config files (config.*.yaml also matches secret-bearing sized configs, e.g. config.50.yaml)
 *.config.yaml
+config.*.yaml
+# ...but keep the tracked demo config (placeholders only, no secrets)
+!config/config.atec-demo.yaml
 
 # Local config with credentials (tenant token, PAT) - never commit
 config/*.local.yaml
