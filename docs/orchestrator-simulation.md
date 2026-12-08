@@ -387,6 +387,17 @@ consulta en el deployment, como en Mender real). Plan, topologías y guion capac
 `docs/demo-atec-plan.md`; config lista: `config/config.atec-demo.yaml`;
 material: `VERSIONS="v1 v2 v2.1" create-orchestrator-material.sh atec`.
 
+## 5d. Satélites (`satellite`)
+
+Cada satélite es un System (`SAT-NNN`, `system_type: satellite-bus`) con
+OBC (system component, orden 10) · ADCS (20) · EPS (30) · radio SDR (40) ·
+imager (50). La posición sigue una órbita circular (`simulation/positioning.py`):
+`orbit_classes` en la config es un pool ponderado de LEO (420-1200 km),
+MEO tipo GNSS (~19-23 mil km) y GEO (35.786 km); `geo-lat/lon` es el punto
+subsatelital recalculado en cada poll y `geo-alt-m` la altitud. Atributos por
+componente: carga de batería (EPS) y modo de apuntamiento (ADCS). Material:
+`create-orchestrator-material.sh satellite`.
+
 ## 6. Fases de implementación sugeridas
 
 1. **F1 — Protocolo**: `tier` en AuthClient + inventario de componentes estático

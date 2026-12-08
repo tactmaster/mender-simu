@@ -98,6 +98,7 @@ industries:
 | grid_site | grid-monitoring-site | edge-gateway + 3 line-sensors + weather | mac, site_id |
 | ev_vehicle | ev-platform | VCU + BMS + 2 inverters + ADAS | mac, vin |
 | charging_hub | ev-charging-hub | site controller + 4 charge points + power | mac, hub_id |
+| satellite | satellite-bus | OBC + ADCS + EPS + SDR radio + imager | mac, sat_id |
 
 **Notes:**
 - `device_type` is part of the inventory, not the identity
@@ -123,6 +124,24 @@ Inventory attributes are primarily **static** and represent device state, not re
 | firmware_version | Firmware version |
 | simulator_version | Simulator version |
 | last_seen | Last connection (ISO 8601) |
+
+#### Position (`geo-*`)
+
+Every device reports `geo-lat`, `geo-lon`, `geo-city`, `geo-country` and `geo-timezone`
+(the same names a real Mender device reports). The model depends on the type:
+
+| Devices | Model |
+|---------|-------|
+| Most | Random real city (±5 km), fixed |
+| `off_highway` | Real mine, quarry or farming region, fixed |
+| Drones (`uas_airframe`, `uas_system`) | Based at a test range (`operating_area`, `home_base_lat/lon`); take off and land between polls, `flight_state`, `geo-alt-m` (30-1200 m), `ground_speed_kmh`, `heading_deg`; never further than `max_radius_km` (15) from base. On the ground while applying an update |
+| UGVs (`ugv_system`) | Same as drones but on the ground: `drive_state`, 5 km radius |
+| GCS (`uas_gcs`) | At their drones' test range, fixed |
+| `satellite` | Circular LEO / MEO / GEO orbit: `geo-lat/lon` is the sub-satellite point, recomputed every poll; `geo-alt-m` is the orbit altitude (420 km to 35,786 km); GEO stays over one longitude |
+
+`operating_areas: [...]` in an industry's config restricts the test ranges
+(list in `simulation/geo_data.py`). The orbit model is simplified (circular
+orbits, no perturbations): realistic in shape, not SGP4.
 
 #### Automotive (tcu-4g-lte)
 

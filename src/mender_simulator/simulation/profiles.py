@@ -1,12 +1,18 @@
 """Industry profiles for device identity and inventory generation."""
 
 import random
+import time
 from typing import Dict, Any
 from datetime import datetime
 
 from .. import __version__
 from ..utils.config import IndustryConfig
-from .geo_data import random_land_location, random_remote_site_location
+from .geo_data import (
+    random_land_location,
+    random_operating_area_location,
+    random_remote_site_location,
+)
+from .positioning import ORBIT_CLASS_NAMES, drift_position, orbit_position, random_orbit
 
 #: Short, memorable hostname prefix per industry (matches the industry's
 #: device_type acronym rather than its identity id_prefix, which can be
@@ -27,6 +33,7 @@ HOSTNAME_PREFIXES = {
     "charging_hub": "HUB",
     "uas_system": "UAS",
     "ugv_system": "UGV",
+    "satellite": "SAT",
 }
 
 
@@ -65,6 +72,7 @@ class IndustryProfile:
             "charging_hub": self._generate_charging_hub_identity,
             "uas_system": self._generate_uas_system_identity,
             "ugv_system": self._generate_ugv_system_identity,
+            "satellite": self._generate_satellite_identity,
         }
 
         generator = generators.get(self.profile_key, self._generate_generic_identity)
@@ -137,6 +145,7 @@ class IndustryProfile:
             "charging_hub": self._enrich_charging_hub_static,
             "uas_system": self._enrich_uas_system_static,
             "ugv_system": self._enrich_ugv_system_static,
+            "satellite": self._enrich_satellite_static,
         }
 
         enricher = enrichers.get(self.profile_key)
@@ -179,6 +188,7 @@ class IndustryProfile:
             "ev_vehicle": self._update_ev_vehicle_telemetry,
             "uas_system": self._update_uas_system_telemetry,
             "ugv_system": self._update_ugv_system_telemetry,
+            "satellite": self._update_satellite_telemetry,
         }
 
         updater = updaters.get(self.profile_key)
@@ -370,6 +380,14 @@ class IndustryProfile:
             "vehicle_id": f"{prefix}-{self._site_token(index)}",
         }
 
+    def _generate_satellite_identity(self, index: int) -> Dict[str, str]:
+        """Spacecraft-id identity for satellites (e.g. SAT-001)."""
+        prefix = self.config.extra_config.get("id_token_prefix", "SAT")
+        return {
+            "mac": self._generate_mac(),
+            "sat_id": f"{prefix}-{self._site_token(index)}",
+        }
+
     def _generate_generic_identity(self, index: int) -> Dict[str, str]:
         """Generate generic device identity."""
         return {
@@ -499,6 +517,8 @@ class IndustryProfile:
         inventory["datalink_channel"] = 4
         inventory["log_level"] = "info"
         inventory["flight_hours"] = random.randint(50, 1200)
+        self._assign_operating_area(inventory)
+        self._park(inventory, flying=True)
 
     def _enrich_uas_gcs_static(self, inventory: Dict[str, Any]) -> None:
         """Add static ground control station attributes."""
@@ -510,6 +530,8 @@ class IndustryProfile:
         inventory["station_role"] = random.choice(["primary", "backup"])
         inventory["operator_seats"] = random.choice([1, 2])
         inventory["link_type"] = "wired-lan"
+        # Ground stations sit at the range their aircraft fly from
+        self._assign_operating_area(inventory)
 
     def _enrich_system_static(self, inventory: Dict[str, Any]) -> None:
         """Static attributes for generic Orchestrator systems.
@@ -571,6 +593,8 @@ class IndustryProfile:
         inventory["link_type"] = link
         inventory["flight_hours"] = random.randint(50, 1200)
         inventory["mission_status"] = "mission-ready"
+        self._assign_operating_area(inventory)
+        self._park(inventory, flying=True)
 
     def _enrich_ugv_system_static(self, inventory: Dict[str, Any]) -> None:
         """Static attributes for System-tier UGVs with a modular autonomy kit."""
@@ -586,6 +610,32 @@ class IndustryProfile:
         inventory["artifact_verification"] = "signed-only"
         inventory["odometer_km"] = random.randint(100, 20000)
         inventory["mission_status"] = "mission-ready"
+        self._assign_operating_area(inventory)
+        self._park(inventory, flying=False)
+
+    def _enrich_satellite_static(self, inventory: Dict[str, Any]) -> None:
+        """Static attributes for satellites: an orbit and its spacecraft bus.
+
+        ``orbit_classes`` (config) is a weighted pool of LEO / MEO / GEO;
+        the chosen orbital elements are stored so every poll can recompute
+        the sub-satellite point.
+        """
+        classes = self.config.extra_config.get(
+            "orbit_classes", ["LEO", "LEO", "LEO", "MEO", "GEO"]
+        )
+        orbit = random_orbit(random.choice(classes))
+        inventory.update(orbit)
+        bus, band = {
+            "LEO": (random.choice(["6U-cubesat", "smallsat-150kg"]), "s-band"),
+            "MEO": ("navsat-1t", "l-band"),
+            "GEO": ("geo-comsat-3t", random.choice(["ku-band", "ka-band"])),
+        }[orbit["orbit_class"]]
+        inventory["bus_platform"] = bus
+        inventory["downlink_band"] = band
+        inventory["geo-city"] = ORBIT_CLASS_NAMES[orbit["orbit_class"]]
+        inventory["geo-country"] = "Space"
+        inventory["geo-timezone"] = "UTC"
+        self._update_satellite_position(inventory)
 
     # Dynamic attribute updaters (called on each poll)
     # Note: Mender is NOT a real-time telemetry system. These are device
@@ -657,6 +707,7 @@ class IndustryProfile:
         # Flight hours accumulate slowly between check-ins.
         current_hours = inventory.get("flight_hours", 0)
         inventory["flight_hours"] = round(current_hours + random.uniform(0, 0.5), 1)
+        self._move_drone(inventory)
         # Tactical and SATCOM links degrade now and then; wired stays nominal.
         if inventory.get("link_type") != "wired-lan" and random.random() < 0.15:
             inventory["link_status"] = "degraded"
@@ -665,7 +716,9 @@ class IndustryProfile:
 
     def _update_uas_gcs_telemetry(self, inventory: Dict[str, Any]) -> None:
         """Update ground control station status attributes."""
-        pass  # Ground stations report static inventory only
+        # Static, but backfill a range location for stations created before
+        # operating areas existed
+        self._ensure_home_base(inventory)
 
     def _update_ev_vehicle_telemetry(self, inventory: Dict[str, Any]) -> None:
         """Update vehicle-level status attributes (non-realtime)."""
@@ -707,6 +760,7 @@ class IndustryProfile:
         """Drone-level status (non-realtime): flight hours and link class."""
         hours = inventory.get("flight_hours", 0)
         inventory["flight_hours"] = round(hours + random.uniform(0, 0.5), 1)
+        self._move_drone(inventory)
         if inventory.get("link_type") != "wired-lan" and random.random() < 0.15:
             inventory["link_status"] = "degraded"
         else:
@@ -717,10 +771,113 @@ class IndustryProfile:
         inventory["odometer_km"] = inventory.get("odometer_km", 0) + random.randint(
             0, 10
         )
+        self._move_ugv(inventory)
         if inventory.get("comms_profile") != "mesh" and random.random() < 0.1:
             inventory["link_status"] = "degraded"
         else:
             inventory["link_status"] = "nominal"
+
+    def _update_satellite_telemetry(self, inventory: Dict[str, Any]) -> None:
+        """Satellites move fast: recompute the sub-satellite point each poll."""
+        self._update_satellite_position(inventory)
+
+    # Position models (see positioning.py)
+
+    def _update_satellite_position(self, inventory: Dict[str, Any]) -> None:
+        lat, lon = orbit_position(inventory, time.time())
+        inventory["geo-lat"] = f"{lat:.4f}"
+        inventory["geo-lon"] = f"{lon:.4f}"
+        inventory["geo-alt-m"] = int(float(inventory["orbit_altitude_km"]) * 1000)
+
+    def _assign_operating_area(self, inventory: Dict[str, Any]) -> None:
+        """Base the device at a test range instead of a city (config
+        ``operating_areas`` restricts which ranges)."""
+        inventory.update(
+            random_operating_area_location(
+                self.config.extra_config.get("operating_areas")
+            )
+        )
+
+    def _ensure_home_base(self, inventory: Dict[str, Any]) -> None:
+        """Backfill a home base for devices persisted before positions existed."""
+        if "home_base_lat" not in inventory:
+            self._assign_operating_area(inventory)
+
+    @staticmethod
+    def _park(inventory: Dict[str, Any], flying: bool) -> None:
+        """Stop the vehicle: drones land (altitude 0), UGVs park."""
+        if flying:
+            inventory["flight_state"] = "on-ground"
+            inventory["geo-alt-m"] = 0
+        else:
+            inventory["drive_state"] = "parked"
+        inventory["ground_speed_kmh"] = 0.0
+
+    def _step(
+        self, inventory: Dict[str, Any], max_step_km: float, max_radius_km: float
+    ) -> None:
+        """Move one random step around the home base; report speed/heading."""
+        lat, lon, moved_km, heading = drift_position(
+            float(inventory["geo-lat"]),
+            float(inventory["geo-lon"]),
+            float(inventory["home_base_lat"]),
+            float(inventory["home_base_lon"]),
+            max_step_km,
+            max_radius_km,
+        )
+        inventory["geo-lat"] = f"{lat:.5f}"
+        inventory["geo-lon"] = f"{lon:.5f}"
+        inventory["heading_deg"] = round(heading)
+        hours = float(inventory.get("poll_interval_seconds", 30)) / 3600
+        inventory["ground_speed_kmh"] = round(moved_km / hours, 1) if hours else 0.0
+
+    def _move_drone(self, inventory: Dict[str, Any]) -> None:
+        """Take off / fly / land around the home base between check-ins.
+
+        A drone applying an update stays on the ground (OTA happens parked,
+        never mid-flight). Config: ``max_step_km`` (per poll, default 0.6 ≈
+        72 km/h at 30 s polls) and ``max_radius_km`` (default 15).
+        """
+        self._ensure_home_base(inventory)
+        extra = self.config.extra_config
+        airborne = inventory.get("flight_state") == "airborne"
+        if inventory.get("mission_status") == "updating":
+            airborne = False
+        elif airborne:
+            airborne = random.random() >= 0.2  # 20% chance to land
+        else:
+            airborne = random.random() < 0.3  # 30% chance to take off
+
+        if not airborne:
+            self._park(inventory, flying=True)
+            return
+        self._step(
+            inventory,
+            extra.get("max_step_km", 0.6),
+            extra.get("max_radius_km", 15.0),
+        )
+        altitude = float(inventory.get("geo-alt-m", 0)) or random.uniform(80, 400)
+        altitude += random.uniform(-60, 60)
+        inventory["geo-alt-m"] = int(min(1200, max(30, altitude)))
+        inventory["flight_state"] = "airborne"
+
+    def _move_ugv(self, inventory: Dict[str, Any]) -> None:
+        """Drive around the home base, parked now and then (and while updating).
+
+        Config: ``max_step_km`` (default 0.25 ≈ 30 km/h at 30 s polls) and
+        ``max_radius_km`` (default 5).
+        """
+        self._ensure_home_base(inventory)
+        if inventory.get("mission_status") == "updating" or random.random() < 0.3:
+            self._park(inventory, flying=False)
+            return
+        extra = self.config.extra_config
+        self._step(
+            inventory,
+            extra.get("max_step_km", 0.25),
+            extra.get("max_radius_km", 5.0),
+        )
+        inventory["drive_state"] = "driving"
 
     # System tier: components
 
@@ -771,6 +928,7 @@ class IndustryProfile:
             "charging_hub": self._update_charging_hub_components,
             "uas_system": self._update_uas_system_components,
             "ugv_system": self._update_ugv_system_components,
+            "satellite": self._update_satellite_components,
         }
         updater = updaters.get(self.profile_key)
         if updater:
@@ -873,6 +1031,25 @@ class IndustryProfile:
                 elif random.random() < 0.02:
                     comp["calibration_status"] = random.choice(
                         ["ok", "ok", "needs-calibration"]
+                    )
+
+    def _update_satellite_components(
+        self, components_data: Dict[str, Dict[str, Any]]
+    ) -> None:
+        """Per-component status for satellites: battery charge, ADCS mode."""
+        for comp_id, comp in components_data.items():
+            self._ensure_serial(comp_id, comp)
+            ctype = comp.get("component_type", "")
+            if ctype == "eps":
+                if "battery_soc_pct" not in comp:
+                    comp["battery_soc_pct"] = random.randint(70, 100)
+                else:
+                    soc = comp["battery_soc_pct"] + random.randint(-5, 5)
+                    comp["battery_soc_pct"] = max(35, min(100, soc))
+            elif ctype == "adcs":
+                if "adcs_mode" not in comp or random.random() < 0.1:
+                    comp["adcs_mode"] = random.choice(
+                        ["nadir-pointing", "sun-pointing", "target-tracking"]
                     )
 
     @staticmethod
