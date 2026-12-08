@@ -10,6 +10,13 @@ La fuente de verdad de la versión es el archivo `VERSION` en la raíz.
 
 ### Changed
 
+- Fork sincronizado con `estape11/mender-simu` `main` (#13): se integran el
+  tier System (Orchestrator), la flota ATEC y fault injection con el
+  `DeviceWorker` multi-thread, los reintentos por rate limit, `off_highway` y
+  los hostnames cortos del fork. El self-preauth (`_trigger_preauth`) ahora
+  envía el `tier` del device, y `HOSTNAME_PREFIXES` cubre las industrias nuevas
+  (UAS, GCS, SYS, GRID, EV, HUB, UGV), resolviendo por nombre y luego por
+  `profile_key`. `.gitignore` excluye `/keys` y los `config.*.yaml` por tamaño.
 - `mission_status` de los systems ya no tiene el estado `grounded` (#57):
   tras un rollback el system vuelve a `mission-ready` en el manifest
   anterior, como un device real con Orchestrator; el resultado del update
