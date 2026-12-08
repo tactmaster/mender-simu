@@ -115,7 +115,10 @@ component_types:
 |---|---|
 | Subir Manifest (.mender) | `POST /api/management/v1/deployments/manifests` (GA 1.0.0; antes v1alpha1) (multipart `size`+`artifact`) |
 | Subir Manifest (YAML crudo) | `POST /api/management/v1/deployments/manifests/generate` |
-| Listar / detalle / tags / borrar | `GET /manifests`, `GET/PATCH/DELETE /manifests/{name}` (misma base v1) |
+| Listar / detalle | `GET /manifests`, `GET /manifests/{name}` (misma base v1) |
+| Tags de un manifest | `PATCH /manifests/{name}` con `{"tags": [...]}` (reemplaza la lista; `PUT .../tags` da 404) |
+| Borrar manifests | `DELETE /manifests?name=<a>&name=<b>` (204; `DELETE /manifests/{name}` da 405 en hosted). 409 si un deployment activo lo usa — los deployments a filtros dinámicos quedan `inprogress` hasta abortarlos |
+| Tags de una release (artifacts) | `PUT /api/management/v2/deployments/deployments/releases/{name}/tags` con la lista completa |
 | Componentes de un device | `GET /api/management/v2/inventory/devices/{id}/components` (GA 1.0.0; antes v2alpha1) |
 | Marcar test device (staging) | `PUT /api/management/v2/devauth/devices/{id}/flags` `{"test_device": true}` |
 | Límite de tier | `GET /api/management/v2/devauth/limits/max_system_devices` |
