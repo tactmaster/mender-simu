@@ -56,6 +56,7 @@ industries:
     tier: "system"
     system_type: "uas-lidar"
     id_prefix: "UAS"
+    operating_areas: ["Yuma Proving Ground", "White Sands Missile Range", "Dugway Proving Ground", "Redstone Test Center"]
     id_format: "UAS-{tail_number}"
     site_number_start: 140       # UAS-0140 .. UAS-0145
     site_token_width: 4
@@ -109,6 +110,7 @@ industries:
     tier: "system"
     system_type: "uas-radar"
     id_prefix: "UAS"
+    operating_areas: ["Yuma Proving Ground", "White Sands Missile Range", "Dugway Proving Ground", "Redstone Test Center"]
     id_format: "UAS-{tail_number}"
     site_number_start: 160       # UAS-0160 .. UAS-0165
     site_token_width: 4
@@ -162,6 +164,7 @@ industries:
     tier: "system"
     system_type: "uas-eo"
     id_prefix: "UAS"
+    operating_areas: ["Yuma Proving Ground", "White Sands Missile Range", "Dugway Proving Ground", "Redstone Test Center"]
     id_format: "UAS-{tail_number}"
     site_number_start: 180       # UAS-0180 .. UAS-0185
     site_token_width: 4
@@ -217,6 +220,7 @@ industries:
     tier: "system"
     system_type: "ugv-light"
     id_prefix: "UGV"
+    operating_areas: ["Yuma Proving Ground", "White Sands Missile Range", "Dugway Proving Ground", "Redstone Test Center"]
     id_format: "UGV-{vehicle_id}"
     id_token_prefix: "UGV-L"     # UGV-L-001 ..
     site_number_start: 1
@@ -276,6 +280,7 @@ industries:
     tier: "system"
     system_type: "ugv-logistics"
     id_prefix: "UGV"
+    operating_areas: ["Yuma Proving Ground", "White Sands Missile Range", "Dugway Proving Ground", "Redstone Test Center"]
     id_format: "UGV-{vehicle_id}"
     id_token_prefix: "UGV-C"     # UGV-C-001 .. (convoy)
     site_number_start: 1
@@ -331,6 +336,7 @@ industries:
     count: 2
     bandwidth_kbps: 5000
     id_prefix: "GCS"
+    operating_areas: ["Yuma Proving Ground", "White Sands Missile Range", "Dugway Proving Ground", "Redstone Test Center"]
     id_format: "GCS-{station_id}"
     os_name: "gcs-os"
     os_versions: ["5.0"]

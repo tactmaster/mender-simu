@@ -9,7 +9,7 @@
 # Usage:
 #   $0 <profile> [output_dir]
 #
-# Profiles: system-core grid-site ev-platform ev-charging-hub
+# Profiles: system-core grid-site ev-platform ev-charging-hub satellite
 #           uas-lidar uas-radar uas-eo ugv-light ugv-logistics
 #           atec (= the five ATEC demo profiles, see docs/demo-atec-plan.md)
 #
@@ -29,7 +29,7 @@ OUTPUT_DIR="${2:-./artifacts/orchestrator}"
 GEN=scripts/mender-orchestrator-manifest-gen
 MENDER_URL="${MENDER_URL:-https://hosted.mender.io}"
 VERSIONS="${VERSIONS:-v1 v2}"
-ALL_PROFILES="system-core grid-site ev-platform ev-charging-hub uas-lidar uas-radar uas-eo ugv-light ugv-logistics"
+ALL_PROFILES="system-core grid-site ev-platform ev-charging-hub satellite uas-lidar uas-radar uas-eo ugv-light ugv-logistics"
 ATEC_PROFILES="uas-lidar uas-radar uas-eo ugv-light ugv-logistics"
 
 usage() {
@@ -66,6 +66,10 @@ case "$PROFILE" in
     ev-charging-hub)
         SYSTEM_TYPE="ev-charging-hub"
         COMPONENTS="site-controller:hubctl:10 charge-point:cp-fw:20 power-cabinet:pwr-fw:30"
+        ;;
+    satellite)
+        SYSTEM_TYPE="satellite-bus"
+        COMPONENTS="obc:obc-os:10 adcs:adcs-fw:20 eps:eps-fw:30 sdr-radio:sdr-fw:40 imager-payload:imager-fw:50"
         ;;
     # ATEC demo: three drone types (payload differs) and two UGV kits
     uas-lidar|uas-radar|uas-eo)

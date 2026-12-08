@@ -128,6 +128,21 @@ class SystemDeviceSimulator(DeviceSimulator):
             ATTR_PREFIX + "component_id": list(components.keys()),
         }
 
+        # A vehicle applying a manifest is parked: OTA updates happen on the
+        # ground, never mid-flight or mid-drive (see IndustryProfile._park).
+        if self.mission_status == MISSION_UPDATING:
+            inventory = self.device.inventory_data
+            if "flight_state" in inventory:
+                extras.update(
+                    {
+                        "flight_state": "on-ground",
+                        "geo-alt-m": 0,
+                        "ground_speed_kmh": 0.0,
+                    }
+                )
+            elif "drive_state" in inventory:
+                extras.update({"drive_state": "parked", "ground_speed_kmh": 0.0})
+
         per_component: Dict[str, List[str]] = {}
         for comp_id, comp in components.items():
             for attr, value in comp.items():

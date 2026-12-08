@@ -6,6 +6,7 @@ attributes on simulated devices, matching the attribute names real Mender
 devices report.
 """
 
+import math
 import random
 
 # (city, country_code, lat, lon, IANA timezone) -- spans every inhabited
@@ -125,6 +126,73 @@ REMOTE_SITES = [
     ("Witbank Coal Region", "ZA", -25.8752, 29.2314, "Africa/Johannesburg"),
     ("Minnesota Iron Range Quarry", "US", 47.5333, -92.5400, "America/Chicago"),
 ]
+
+
+# (area name, country_code, lat, lon, IANA timezone) -- real test ranges,
+# proving grounds and UAS test sites where drones, UGVs and their ground
+# control stations operate. All are well inland: drones and UGVs move around
+# their home base (see positioning.drift_position), so coastal sites that
+# could put a track over water are deliberately left out.
+OPERATING_AREAS = [
+    ("Yuma Proving Ground", "US", 32.8600, -114.4000, "America/Phoenix"),
+    ("White Sands Missile Range", "US", 32.3830, -106.4790, "America/Denver"),
+    ("Dugway Proving Ground", "US", 40.1970, -112.9370, "America/Denver"),
+    ("Redstone Test Center", "US", 34.6800, -86.6500, "America/Chicago"),
+    ("Fort Huachuca UAS Training Center", "US", 31.5880, -110.3440, "America/Phoenix"),
+    ("Pendleton UAS Range", "US", 45.6950, -118.8410, "America/Los_Angeles"),
+    ("Northern Plains UAS Test Site", "US", 47.9490, -97.1760, "America/Chicago"),
+    ("Griffiss UAS Test Site", "US", 43.2340, -75.4070, "America/New_York"),
+    ("Boscombe Down Test Airfield", "GB", 51.1520, -1.7470, "Europe/London"),
+    ("Bergen-Hohne Training Area", "DE", 52.8100, 9.9300, "Europe/Berlin"),
+    ("Woomera Test Range", "AU", -31.1990, 136.8250, "Australia/Adelaide"),
+    ("Esrange Space Center", "SE", 67.8930, 21.1070, "Europe/Stockholm"),
+]
+
+
+def random_operating_area_location(names=None, jitter_km: float = 2.0) -> dict:
+    """Return geo-* attributes for a randomly chosen operating area.
+
+    Used for drones, UGVs and ground control stations, which operate from
+    test ranges and airfields rather than city centers. Besides the usual
+    geo-* attributes, the result carries the device's home base
+    (``operating_area``, ``home_base_lat``, ``home_base_lon``): moving
+    devices wander around it and never stray further than their radius.
+
+    Args:
+        names: Optional list of OPERATING_AREAS names to choose from (config
+            ``operating_areas``). ``None`` or empty means any area.
+        jitter_km: Spread of home bases within the area, so a fleet at the
+            same range doesn't stack on a single point.
+
+    Raises:
+        ValueError: If ``names`` contains an unknown area (config typo).
+    """
+    areas = OPERATING_AREAS
+    if names:
+        known = {area[0] for area in OPERATING_AREAS}
+        unknown = [n for n in names if n not in known]
+        if unknown:
+            raise ValueError(
+                f"Unknown operating_areas {unknown}; valid: {sorted(known)}"
+            )
+        areas = [area for area in OPERATING_AREAS if area[0] in names]
+
+    name, country, lat, lon, tz = random.choice(areas)
+    # ~111 km per degree of latitude; longitude degrees shrink with cos(lat)
+    lat += random.uniform(-jitter_km, jitter_km) / 111.0
+    lon += random.uniform(-jitter_km, jitter_km) / (
+        111.0 * max(0.1, math.cos(math.radians(lat)))
+    )
+    return {
+        "geo-city": name,
+        "geo-country": country,
+        "geo-lat": f"{lat:.4f}",
+        "geo-lon": f"{lon:.4f}",
+        "geo-timezone": tz,
+        "operating_area": name,
+        "home_base_lat": f"{lat:.4f}",
+        "home_base_lon": f"{lon:.4f}",
+    }
 
 
 def random_remote_site_location(jitter_degrees: float = 0.3) -> dict:

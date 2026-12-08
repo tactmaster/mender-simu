@@ -137,6 +137,11 @@ industries:
     id_prefix: "UAS"
     id_format: "UAS-{tail_number}"
     tail_number_start: 140  # tail numbers: UAS-0140, UAS-0141, ...
+    # Drones fly from test ranges (geo_data.OPERATING_AREAS), wandering
+    # around their home base between check-ins. Optional knobs:
+    # operating_areas: ["Yuma Proving Ground", "White Sands Missile Range"]
+    # max_step_km: 0.6      # per poll (~72 km/h at 30 s polls)
+    # max_radius_km: 15     # never further than this from home base
     os_name: "flight-os"
     os_versions: ["2.1", "2.2", "2.3"]  # mixed fleet; factory image is 1.6
     inventory:
@@ -299,6 +304,54 @@ industries:
         count: 1
         initial_version: "pwr-fw-v1"
         attrs: { bus: "modbus-tcp" }
+
+  # Orchestrator use case: satellites. Each spacecraft is a System whose
+  # components (OBC, ADCS, EPS, radio, imager) update together via manifest.
+  # Position follows a circular orbit (positioning.py): geo-lat/geo-lon is
+  # the sub-satellite point, recomputed every poll; geo-alt-m is the orbit
+  # altitude (LEO 420-1200 km, MEO ~19-23k km, GEO 35,786 km).
+  # Material: create-orchestrator-material.sh satellite
+  satellite:
+    enabled: false
+    preauth: true
+    count: 1
+    bandwidth_kbps: 256   # S-band pass; small uplink budget
+    tier: "system"
+    system_type: "satellite-bus"
+    id_prefix: "SAT"
+    id_format: "SAT-{sat_id}"
+    site_number_start: 1
+    orbit_classes: ["LEO", "LEO", "LEO", "MEO", "GEO"]   # weighted pool
+    inventory:
+      device_type: "obc"
+      artifact_name: "satellite-v1"   # manifest instalado (nombre verbatim)
+      kernel_version: "6.1.0-obc-rt"
+    components:
+      - component_type: "obc"
+        id_format: "OBC-{site_id}"
+        count: 1
+        initial_version: "obc-os-v1"
+        system_component: true   # on-board computer, host del orchestrator
+      - component_type: "adcs"
+        id_format: "ADCS-{site_id}"
+        count: 1
+        initial_version: "adcs-fw-v1"
+        attrs: { bus: "can" }
+      - component_type: "eps"
+        id_format: "EPS-{site_id}"
+        count: 1
+        initial_version: "eps-fw-v1"
+        attrs: { bus: "i2c" }
+      - component_type: "sdr-radio"
+        id_format: "SDR-{site_id}"
+        count: 1
+        initial_version: "sdr-fw-v1"
+        attrs: { bus: "spacewire" }
+      - component_type: "imager-payload"
+        id_format: "IMG-{site_id}"
+        count: 1
+        initial_version: "imager-fw-v1"
+        attrs: { bus: "spacewire" }
 
 # Demo ATEC (drones + UGV, perfiles uas_system / ugv_system, fault injection):
 # ver config/config.atec-demo.yaml y docs/demo-atec-plan.md.

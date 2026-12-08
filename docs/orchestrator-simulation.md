@@ -115,7 +115,10 @@ component_types:
 |---|---|
 | Subir Manifest (.mender) | `POST /api/management/v1/deployments/manifests` (GA 1.0.0; antes v1alpha1) (multipart `size`+`artifact`) |
 | Subir Manifest (YAML crudo) | `POST /api/management/v1/deployments/manifests/generate` |
-| Listar / detalle / tags / borrar | `GET /manifests`, `GET/PATCH/DELETE /manifests/{name}` (misma base v1) |
+| Listar / detalle | `GET /manifests`, `GET /manifests/{name}` (misma base v1) |
+| Tags de un manifest | `PATCH /manifests/{name}` con `{"tags": [...]}` (reemplaza la lista; `PUT .../tags` da 404) |
+| Borrar manifests | `DELETE /manifests?name=<a>&name=<b>` (204; `DELETE /manifests/{name}` da 405 en hosted). 409 si un deployment activo lo usa — los deployments a filtros dinámicos quedan `inprogress` hasta abortarlos |
+| Tags de una release (artifacts) | `PUT /api/management/v2/deployments/deployments/releases/{name}/tags` con la lista completa |
 | Componentes de un device | `GET /api/management/v2/inventory/devices/{id}/components` (GA 1.0.0; antes v2alpha1) |
 | Marcar test device (staging) | `PUT /api/management/v2/devauth/devices/{id}/flags` `{"test_device": true}` |
 | Límite de tier | `GET /api/management/v2/devauth/limits/max_system_devices` |
@@ -386,6 +389,17 @@ rollback deja el system operativo en el manifest anterior y el fallo se
 consulta en el deployment, como en Mender real). Plan, topologías y guion capacidad por capacidad:
 `docs/demo-atec-plan.md`; config lista: `config/config.atec-demo.yaml`;
 material: `VERSIONS="v1 v2 v2.1" create-orchestrator-material.sh atec`.
+
+## 5d. Satélites (`satellite`)
+
+Cada satélite es un System (`SAT-NNN`, `system_type: satellite-bus`) con
+OBC (system component, orden 10) · ADCS (20) · EPS (30) · radio SDR (40) ·
+imager (50). La posición sigue una órbita circular (`simulation/positioning.py`):
+`orbit_classes` en la config es un pool ponderado de LEO (420-1200 km),
+MEO tipo GNSS (~19-23 mil km) y GEO (35.786 km); `geo-lat/lon` es el punto
+subsatelital recalculado en cada poll y `geo-alt-m` la altitud. Atributos por
+componente: carga de batería (EPS) y modo de apuntamiento (ADCS). Material:
+`create-orchestrator-material.sh satellite`.
 
 ## 6. Fases de implementación sugeridas
 
