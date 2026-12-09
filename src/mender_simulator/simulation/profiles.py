@@ -14,6 +14,9 @@ from .geo_data import (
 )
 from .positioning import ORBIT_CLASS_NAMES, drift_position, orbit_position, random_orbit
 
+#: Inventory attribute flagging every simulated device (sent as "true")
+SIMULATED_ATTR = "simulated"
+
 #: Short, memorable hostname prefix per industry (matches the industry's
 #: device_type acronym rather than its identity id_prefix, which can be
 #: ambiguous — e.g. off_highway's id_prefix is "PIN", not "OHM").
@@ -97,6 +100,9 @@ class IndustryProfile:
         base_inventory["device_id"] = device_id
         base_inventory["industry"] = self.name
         base_inventory["simulator_version"] = __version__
+        # Marks the device as simulated, so it can be told apart from real
+        # hardware in Mender (filter: simulated = true)
+        base_inventory[SIMULATED_ATTR] = True
         base_inventory["poll_interval_seconds"] = poll_interval
 
         # Assign a random real-world (land-based) location and a hostname,

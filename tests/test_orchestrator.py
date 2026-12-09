@@ -524,6 +524,16 @@ class TestManifestDeploymentFlow:
         await simulator._update_inventory()
         assert simulator.inventory_client.methods == ["put", "patch"]
 
+    async def test_inventory_flags_device_as_simulated(self):
+        """Devices persisted before the flag existed get it on the next poll
+        (bools go on the wire as "true", see test_client)."""
+        simulator, _ = self.make_simulator(success_rate=1.0)
+        assert "simulated" not in simulator.device.inventory_data
+
+        await simulator._update_inventory()
+
+        assert simulator.inventory_client.last_inventory["simulated"] is True
+
     async def test_check_deployment_reports_system_type_as_device_type(self):
         simulator, _ = self.make_simulator(success_rate=1.0)
         seen = {}

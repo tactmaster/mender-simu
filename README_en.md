@@ -123,6 +123,7 @@ Inventory attributes are primarily **static** and represent device state, not re
 | kernel_version | Kernel version |
 | firmware_version | Firmware version |
 | simulator_version | Simulator version |
+| simulated | Always `true`: flags the device as simulated (Mender filter: `simulated = true`) |
 | last_seen | Last connection (ISO 8601) |
 
 #### Position (`geo-*`)

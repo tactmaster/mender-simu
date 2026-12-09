@@ -97,6 +97,8 @@ class TestIndustryProfile:
         assert inventory["industry"] == "automotive"
         assert inventory["device_type"] == "tcu-4g-lte"
         assert "simulator_version" in inventory
+        # Flagged as simulated so it can be told apart from real hardware
+        assert inventory["simulated"] is True
         # last_seen is telemetry, not in static inventory
         assert "last_seen" not in inventory
         # Every device gets a location and an initial health status

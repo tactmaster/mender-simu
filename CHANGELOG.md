@@ -10,6 +10,10 @@ La fuente de verdad de la versión es el archivo `VERSION` en la raíz.
 
 ### Added
 
+- Atributo de inventario `simulated: true` en todos los devices (#15), para
+  distinguir la flota simulada del hardware real en Mender (filtro
+  `simulated = true`). Se reenvía en cada poll, así que los devices ya
+  creados también lo reportan sin recrearlos.
 - Posiciones realistas para vehículos y satélites (#14): drones, UGVs y GCS
   operan desde campos de pruebas reales (`operating_areas`) en vez de
   ciudades; los drones despegan/aterrizan entre polls (`flight_state`,
