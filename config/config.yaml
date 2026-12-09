@@ -321,12 +321,13 @@ industries:
     id_prefix: "SAT"
     id_format: "SAT-{sat_id}"
     site_number_start: 1
+    celestial_body: "earth"   # earth (default) | moon | mars
     orbit_classes: ["LEO", "LEO", "LEO", "MEO", "GEO"]   # weighted pool
-    inventory:
+    inventory: &satellite_inventory
       device_type: "obc"
       artifact_name: "satellite-v1"   # manifest instalado (nombre verbatim)
       kernel_version: "6.1.0-obc-rt"
-    components:
+    components: &satellite_components
       - component_type: "obc"
         id_format: "OBC-{site_id}"
         count: 1
@@ -352,6 +353,48 @@ industries:
         count: 1
         initial_version: "imager-fw-v1"
         attrs: { bus: "spacewire" }
+
+  # Satellites around the Moon and Mars: the same spacecraft bus (System
+  # type satellite-bus, same components, so the satellite-v1/v2 manifests
+  # deploy to them too) orbiting another celestial_body. geo-lat/geo-lon are
+  # lunar / Martian coordinates (IAU prime meridians) and geo-alt-m is the
+  # altitude above the body's mean radius:
+  #   moon: LLO 50-100 km (~2 h orbits, LRO-like) · HLO 4,000 km relay
+  #   mars: LMO 300-400 km (MRO / Odyssey-like) · ASO 17,038 km
+  #         (areostationary: stays over one Martian longitude)
+  lunar_orbiter:
+    profile: "satellite"
+    enabled: false
+    preauth: true
+    count: 1
+    bandwidth_kbps: 128   # Earth-Moon link
+    tier: "system"
+    system_type: "satellite-bus"
+    id_prefix: "LUNA"
+    id_format: "LUNA-{sat_id}"
+    id_token_prefix: "LUNA"
+    site_number_start: 1
+    celestial_body: "moon"
+    orbit_classes: ["LLO", "LLO", "HLO"]
+    inventory: *satellite_inventory
+    components: *satellite_components
+
+  mars_orbiter:
+    profile: "satellite"
+    enabled: false
+    preauth: true
+    count: 1
+    bandwidth_kbps: 32    # deep-space link, minutes of light delay
+    tier: "system"
+    system_type: "satellite-bus"
+    id_prefix: "MARS"
+    id_format: "MARS-{sat_id}"
+    id_token_prefix: "MARS"
+    site_number_start: 1
+    celestial_body: "mars"
+    orbit_classes: ["LMO", "LMO", "ASO"]
+    inventory: *satellite_inventory
+    components: *satellite_components
 
 # Demo ATEC (drones + UGV, perfiles uas_system / ugv_system, fault injection):
 # ver config/config.atec-demo.yaml y docs/demo-atec-plan.md.

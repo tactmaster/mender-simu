@@ -99,6 +99,7 @@ industries:
 | ev_vehicle | ev-platform | VCU + BMS + 2 inversores + ADAS | mac, vin |
 | charging_hub | ev-charging-hub | site controller + 4 charge points + potencia | mac, hub_id |
 | satellite | satellite-bus | OBC + ADCS + EPS + radio SDR + imager | mac, sat_id |
+| lunar_orbiter, mars_orbiter | satellite-bus | igual que `satellite`, orbitando la Luna / Marte | mac, sat_id (`LUNA-NNN` / `MARS-NNN`) |
 
 **Notas:**
 - `device_type` es parte del inventory, no del identity
@@ -139,10 +140,13 @@ Cada device reporta `geo-lat`, `geo-lon`, `geo-city`, `geo-country` y `geo-timez
 | UGVs (`ugv_system`) | Igual que drones pero por tierra: `drive_state`, radio 5 km |
 | GCS (`uas_gcs`) | En el campo de pruebas de sus drones, fija |
 | `satellite` | Órbita circular LEO / MEO / GEO: `geo-lat/lon` es el punto subsatelital recalculado en cada poll, `geo-alt-m` la altitud orbital (420 km a 35.786 km); GEO queda fijo sobre una longitud |
+| `satellite` con `celestial_body: moon` / `mars` (`lunar_orbiter`, `mars_orbiter`) | Órbita alrededor de la Luna (LLO 50-100 km, ~2 h; HLO 4.000 km) o de Marte (LMO 300-400 km; areoestacionaria 17.038 km). `geo-lat/lon` son coordenadas lunares / marcianas (meridianos IAU) y `geo-alt-m` la altitud sobre el radio medio del cuerpo; `celestial_body` indica cuál |
 
 `operating_areas: [...]` en la config de una industria restringe los campos de
 pruebas (lista en `simulation/geo_data.py`). El modelo orbital es simplificado
 (órbitas circulares, sin perturbaciones): realista en forma, no es SGP4.
+`celestial_body` (`earth` por defecto, `moon`, `mars`) solo aplica al perfil
+`satellite`; en cualquier otro perfil es un error de config.
 
 #### Automotive (tcu-4g-lte)
 

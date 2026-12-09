@@ -1,5 +1,6 @@
 """Tests for device positions: operating areas, drone/UGV movement, orbits."""
 
+import math
 import re
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from mender_simulator.simulation.geo_data import (
     random_operating_area_location,
 )
 from mender_simulator.simulation.positioning import (
+    CELESTIAL_BODIES,
     distance_km,
     drift_position,
     orbit_position,
@@ -247,6 +249,133 @@ class TestSatelliteProfile:
         profile.update_component_telemetry(components)
         assert 35 <= components["EPS-001"]["battery_soc_pct"] <= 100
         assert components["ADCS-001"]["adcs_mode"]
+
+
+class TestCelestialBodies:
+    """Orbits around the Moon and Mars use each body's own physics."""
+
+    @pytest.mark.parametrize(
+        "body,altitude_km,minutes",
+        [
+            ("moon", 100, 117.8),  # LRO-class low lunar orbit, ~2 h
+            ("mars", 300, 113.4),  # MRO-class low Mars orbit
+        ],
+    )
+    def test_periods_match_real_missions(self, body, altitude_km, minutes):
+        period_min = orbital_period_s(altitude_km, body) / 60
+        assert period_min == pytest.approx(minutes, abs=0.5)
+
+    def test_body_rotation_rates(self):
+        def sidereal_day_s(body):
+            return 2 * math.pi / CELESTIAL_BODIES[body].rotation_rad_s
+
+        assert sidereal_day_s("moon") / 86400 == pytest.approx(27.32, abs=0.01)
+        assert sidereal_day_s("mars") / 3600 == pytest.approx(24.623, abs=0.001)
+
+    def test_areostationary_stays_over_one_martian_longitude(self):
+        orbit = random_orbit("ASO", "mars")
+        _, lon0 = orbit_position(orbit, T0)
+        for hours in (1, 12, 24 * 7):
+            lat, lon = orbit_position(orbit, T0 + hours * 3600)
+            assert lat == pytest.approx(0.0, abs=1e-6)
+            assert lon == pytest.approx(lon0, abs=0.1)
+
+    def test_low_lunar_orbit_moves_between_polls(self):
+        orbit = random_orbit("LLO", "moon")
+        a = orbit_position(orbit, T0)
+        b = orbit_position(orbit, T0 + 30)
+        # ~1.6 km/s -> ~45 km of lunar surface between 30 s check-ins
+        moon_radius = CELESTIAL_BODIES["moon"].radius_km
+        assert 40 < distance_km(*a, *b, radius_km=moon_radius) < 50
+
+    @pytest.mark.parametrize("body", ["moon", "mars"])
+    def test_latitude_bounded_by_inclination(self, body):
+        for orbit_class in CELESTIAL_BODIES[body].orbit_presets:
+            orbit = random_orbit(orbit_class, body)
+            inc = orbit["orbit_inclination_deg"]
+            lats = [orbit_position(orbit, T0 + k * 120)[0] for k in range(300)]
+            assert max(abs(lat) for lat in lats) <= min(inc, 180 - inc) + 1e-6
+
+    def test_body_changes_position_and_defaults_to_earth(self):
+        orbit = random_orbit("LEO")
+        earth = orbit_position(orbit, T0)
+        legacy = {k: v for k, v in orbit.items() if k != "celestial_body"}
+        assert orbit_position(legacy, T0) == earth
+        assert orbit_position({**orbit, "celestial_body": "mars"}, T0) != earth
+
+    def test_orbit_classes_are_per_body(self):
+        with pytest.raises(ValueError, match="for Mars"):
+            random_orbit("GEO", "mars")
+
+    def test_unknown_body_rejected(self):
+        with pytest.raises(ValueError, match="Unknown celestial_body"):
+            random_orbit("LEO", "venus")
+
+
+class TestOffEarthSatellites:
+    @pytest.mark.parametrize(
+        "name,body,classes,min_alt_m,max_alt_m",
+        [
+            ("lunar_orbiter", "moon", {"LLO", "HLO"}, 50_000, 4_000_000),
+            ("mars_orbiter", "mars", {"LMO", "ASO"}, 300_000, 17_038_000),
+        ],
+    )
+    def test_orbiter_reports_position_on_its_body(
+        self, name, body, classes, min_alt_m, max_alt_m
+    ):
+        industry = load_config(str(REPO / "config" / "config.yaml")).industries[name]
+        profile = IndustryProfile(industry)
+        prefix = industry.extra_config["id_token_prefix"]
+        assert profile.generate_device_identity(0)["sat_id"] == f"{prefix}-001"
+
+        inv = profile.generate_static_inventory(f"{prefix}-{name}-000000")
+        assert inv["hostname"] == f"{prefix}-000"
+        assert inv["celestial_body"] == body
+        assert inv["orbit_class"] in classes
+        assert min_alt_m <= inv["geo-alt-m"] <= max_alt_m
+        assert -90 <= float(inv["geo-lat"]) <= 90
+        assert -180 <= float(inv["geo-lon"]) < 180
+        assert inv["geo-city"] in CELESTIAL_BODIES[body].orbit_class_names.values()
+
+    def test_defaults_to_the_bodys_orbit_classes(self):
+        profile = make_profile("satellite", celestial_body="mars")
+        inv = profile.generate_static_inventory("SAT-satellite-000000")
+        assert inv["orbit_class"] in {"LMO", "ASO"}
+
+    def test_earth_orbit_class_around_mars_is_config_error(self):
+        profile = make_profile(
+            "satellite", celestial_body="mars", orbit_classes=["GEO"]
+        )
+        with pytest.raises(ValueError, match="for Mars"):
+            profile.generate_static_inventory("SAT-satellite-000000")
+
+    def test_off_earth_needs_the_satellite_profile(self):
+        with pytest.raises(ValueError, match="celestial_body 'moon' needs profile"):
+            make_profile("smart_buildings", celestial_body="moon")
+
+    def test_unknown_body_is_config_error(self):
+        with pytest.raises(ValueError, match="Unknown celestial_body"):
+            make_profile("satellite", celestial_body="venus")
+
+    def test_existing_satellite_backfilled_as_earth(self):
+        profile = make_profile("satellite", orbit_classes=["LEO"])
+        inv = profile.generate_static_inventory("SAT-satellite-000000")
+        del inv["celestial_body"]
+        inv = profile.update_telemetry(inv)
+        assert inv["celestial_body"] == "earth"
+
+    def test_orbiters_share_the_satellite_bus(self):
+        """Same System type and components: the satellite manifests apply."""
+        industries = load_config(str(REPO / "config" / "config.yaml")).industries
+        sat = industries["satellite"]
+        for name in ("lunar_orbiter", "mars_orbiter"):
+            orbiter = industries[name]
+            assert orbiter.profile_key == "satellite"
+            assert orbiter.system_type == sat.system_type
+            assert orbiter.inventory == sat.inventory
+            assert orbiter.components == sat.components
+            # YAML aliases are deep-copied, not shared
+            assert orbiter.components is not sat.components
 
 
 class TestParkedWhileApplyingManifest:
