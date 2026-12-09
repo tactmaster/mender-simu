@@ -123,6 +123,7 @@ Los atributos de inventario son principalmente **estáticos** y representan el e
 | kernel_version | Versión del kernel |
 | firmware_version | Versión del firmware |
 | simulator_version | Versión del simulador |
+| simulated | Siempre `true`: marca el device como simulado (filtro en Mender: `simulated = true`) |
 | last_seen | Última conexión (ISO 8601) |
 
 #### Posición (`geo-*`)

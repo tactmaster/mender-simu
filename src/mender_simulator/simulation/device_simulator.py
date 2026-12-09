@@ -25,7 +25,7 @@ from ..client.preauth import PreauthClient
 from ..stats import FleetStats
 from ..utils.config import Config
 from .. import __version__
-from .profiles import IndustryProfile
+from .profiles import SIMULATED_ATTR, IndustryProfile
 
 
 def _get_host_mac() -> str:
@@ -313,6 +313,8 @@ class DeviceSimulator:
         # Update only telemetry, keep static attributes
         inventory = self.profile.update_telemetry(self.device.inventory_data)
         inventory["simulator_version"] = __version__
+        # Re-sent every poll, which also flags devices created before it existed
+        inventory[SIMULATED_ATTR] = True
         inventory["host_mac"] = self._host_mac
         inventory.update(self._inventory_extras())
         self.device.inventory_data = inventory
