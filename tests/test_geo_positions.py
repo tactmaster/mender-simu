@@ -357,6 +357,13 @@ class TestOffEarthSatellites:
         with pytest.raises(ValueError, match="Unknown celestial_body"):
             make_profile("satellite", celestial_body="venus")
 
+    def test_every_device_reports_earth_and_is_backfilled(self):
+        profile = make_profile("smart_buildings")
+        inv = profile.generate_static_inventory("X-smart_buildings-000000")
+        assert inv["celestial_body"] == "earth"
+        del inv["celestial_body"]  # device persisted before the attribute
+        assert profile.update_telemetry(inv)["celestial_body"] == "earth"
+
     def test_existing_satellite_backfilled_as_earth(self):
         profile = make_profile("satellite", orbit_classes=["LEO"])
         inv = profile.generate_static_inventory("SAT-satellite-000000")

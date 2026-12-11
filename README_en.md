@@ -125,6 +125,7 @@ Inventory attributes are primarily **static** and represent device state, not re
 | firmware_version | Firmware version |
 | simulator_version | Simulator version |
 | simulated | Always `true`: flags the device as simulated (Mender filter: `simulated = true`) |
+| celestial_body | Celestial body the device is on (or orbits): `earth`, or `moon` / `mars` for satellites configured with `celestial_body` |
 | last_seen | Last connection (ISO 8601) |
 
 #### Position (`geo-*`)

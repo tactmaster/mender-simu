@@ -134,6 +134,8 @@ class IndustryProfile:
         # Marks the device as simulated, so it can be told apart from real
         # hardware in Mender (filter: simulated = true)
         base_inventory[SIMULATED_ATTR] = True
+        # Which body the device is on (or orbits): earth unless configured
+        base_inventory["celestial_body"] = self.celestial_body.key
         base_inventory["poll_interval_seconds"] = poll_interval
 
         # Assign a random real-world (land-based) location and a hostname,
@@ -203,6 +205,9 @@ class IndustryProfile:
         """
         # Update common dynamic attributes
         inventory["last_seen"] = datetime.utcnow().isoformat()
+        # Backfill for devices persisted before celestial bodies existed
+        # (all of them on Earth); never overrides a satellite's stored body
+        inventory.setdefault("celestial_body", self.celestial_body.key)
 
         # Overall simulated device health status — mostly healthy, with
         # occasional warnings and rare errors.
@@ -820,8 +825,6 @@ class IndustryProfile:
     # Position models (see positioning.py)
 
     def _update_satellite_position(self, inventory: Dict[str, Any]) -> None:
-        # Satellites persisted before celestial bodies existed orbit Earth
-        inventory.setdefault("celestial_body", "earth")
         lat, lon = orbit_position(inventory, time.time())
         inventory["geo-lat"] = f"{lat:.4f}"
         inventory["geo-lon"] = f"{lon:.4f}"
