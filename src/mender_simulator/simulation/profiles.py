@@ -12,7 +12,7 @@ from .geo_data import (
     random_operating_area_location,
     random_remote_site_location,
 )
-from .positioning import ORBIT_CLASS_NAMES, drift_position, orbit_position, random_orbit
+from .positioning import drift_position, get_body, orbit_position, random_orbit
 
 #: Inventory attribute flagging every simulated device (sent as "true")
 SIMULATED_ATTR = "simulated"
@@ -37,6 +37,23 @@ HOSTNAME_PREFIXES = {
     "uas_system": "UAS",
     "ugv_system": "UGV",
     "satellite": "SAT",
+    "lunar_orbiter": "LUNA",
+    "mars_orbiter": "MARS",
+}
+
+#: Code profiles that may run on a celestial body other than the Earth
+#: (config ``celestial_body``). Everything else has Earth-only positions.
+OFF_EARTH_PROFILES = {"satellite"}
+
+#: Spacecraft bus and downlink band options per orbit class
+SATELLITE_BUSES = {
+    "LEO": (["6U-cubesat", "smallsat-150kg"], ["s-band"]),
+    "MEO": (["navsat-1t"], ["l-band"]),
+    "GEO": (["geo-comsat-3t"], ["ku-band", "ka-band"]),
+    "LLO": (["lunar-orbiter-1t", "lunar-cubesat-12u"], ["s-band", "ka-band"]),
+    "HLO": (["lunar-relay-smallsat"], ["s-band", "x-band"]),
+    "LMO": (["mars-orbiter-2t"], ["x-band", "ka-band"]),
+    "ASO": (["mars-relay-comsat"], ["ka-band"]),
 }
 
 
@@ -48,6 +65,20 @@ class IndustryProfile:
         self.name = config.name
         # Several industries may share one code profile (config `profile:`)
         self.profile_key = config.profile_key
+        # Body the devices live on/orbit (config `celestial_body`, default
+        # earth); a typo or an unsupported profile is a config error.
+        self.celestial_body = get_body(
+            config.extra_config.get("celestial_body", "earth")
+        )
+        if (
+            self.celestial_body.key != "earth"
+            and self.profile_key not in OFF_EARTH_PROFILES
+        ):
+            raise ValueError(
+                f"Industry {self.name!r}: celestial_body "
+                f"{self.celestial_body.key!r} needs profile "
+                f"{sorted(OFF_EARTH_PROFILES)}, not {self.profile_key!r}"
+            )
 
     def generate_device_identity(self, index: int) -> Dict[str, str]:
         """
@@ -103,6 +134,8 @@ class IndustryProfile:
         # Marks the device as simulated, so it can be told apart from real
         # hardware in Mender (filter: simulated = true)
         base_inventory[SIMULATED_ATTR] = True
+        # Which body the device is on (or orbits): earth unless configured
+        base_inventory["celestial_body"] = self.celestial_body.key
         base_inventory["poll_interval_seconds"] = poll_interval
 
         # Assign a random real-world (land-based) location and a hostname,
@@ -172,6 +205,9 @@ class IndustryProfile:
         """
         # Update common dynamic attributes
         inventory["last_seen"] = datetime.utcnow().isoformat()
+        # Backfill for devices persisted before celestial bodies existed
+        # (all of them on Earth); never overrides a satellite's stored body
+        inventory.setdefault("celestial_body", self.celestial_body.key)
 
         # Overall simulated device health status — mostly healthy, with
         # occasional warnings and rare errors.
@@ -622,23 +658,22 @@ class IndustryProfile:
     def _enrich_satellite_static(self, inventory: Dict[str, Any]) -> None:
         """Static attributes for satellites: an orbit and its spacecraft bus.
 
-        ``orbit_classes`` (config) is a weighted pool of LEO / MEO / GEO;
-        the chosen orbital elements are stored so every poll can recompute
-        the sub-satellite point.
+        ``celestial_body`` (config: earth / moon / mars) is the body
+        orbited; ``orbit_classes`` is a weighted pool of that body's orbit
+        classes (Earth LEO / MEO / GEO, Moon LLO / HLO, Mars LMO / ASO,
+        default: the body's own pool). The chosen orbital elements are
+        stored so every poll can recompute the sub-satellite point.
         """
+        body = self.celestial_body
         classes = self.config.extra_config.get(
-            "orbit_classes", ["LEO", "LEO", "LEO", "MEO", "GEO"]
+            "orbit_classes", list(body.default_orbit_classes)
         )
-        orbit = random_orbit(random.choice(classes))
+        orbit = random_orbit(random.choice(classes), body.key)
         inventory.update(orbit)
-        bus, band = {
-            "LEO": (random.choice(["6U-cubesat", "smallsat-150kg"]), "s-band"),
-            "MEO": ("navsat-1t", "l-band"),
-            "GEO": ("geo-comsat-3t", random.choice(["ku-band", "ka-band"])),
-        }[orbit["orbit_class"]]
-        inventory["bus_platform"] = bus
-        inventory["downlink_band"] = band
-        inventory["geo-city"] = ORBIT_CLASS_NAMES[orbit["orbit_class"]]
+        buses, bands = SATELLITE_BUSES[orbit["orbit_class"]]
+        inventory["bus_platform"] = random.choice(buses)
+        inventory["downlink_band"] = random.choice(bands)
+        inventory["geo-city"] = body.orbit_class_names[orbit["orbit_class"]]
         inventory["geo-country"] = "Space"
         inventory["geo-timezone"] = "UTC"
         self._update_satellite_position(inventory)

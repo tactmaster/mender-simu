@@ -99,6 +99,7 @@ industries:
 | ev_vehicle | ev-platform | VCU + BMS + 2 inverters + ADAS | mac, vin |
 | charging_hub | ev-charging-hub | site controller + 4 charge points + power | mac, hub_id |
 | satellite | satellite-bus | OBC + ADCS + EPS + SDR radio + imager | mac, sat_id |
+| lunar_orbiter, mars_orbiter | satellite-bus | same as `satellite`, orbiting the Moon / Mars | mac, sat_id (`LUNA-NNN` / `MARS-NNN`) |
 
 **Notes:**
 - `device_type` is part of the inventory, not the identity
@@ -124,6 +125,7 @@ Inventory attributes are primarily **static** and represent device state, not re
 | firmware_version | Firmware version |
 | simulator_version | Simulator version |
 | simulated | Always `true`: flags the device as simulated (Mender filter: `simulated = true`) |
+| celestial_body | Celestial body the device is on (or orbits): `earth`, or `moon` / `mars` for satellites configured with `celestial_body` |
 | last_seen | Last connection (ISO 8601) |
 
 #### Position (`geo-*`)
@@ -139,10 +141,13 @@ Every device reports `geo-lat`, `geo-lon`, `geo-city`, `geo-country` and `geo-ti
 | UGVs (`ugv_system`) | Same as drones but on the ground: `drive_state`, 5 km radius |
 | GCS (`uas_gcs`) | At their drones' test range, fixed |
 | `satellite` | Circular LEO / MEO / GEO orbit: `geo-lat/lon` is the sub-satellite point, recomputed every poll; `geo-alt-m` is the orbit altitude (420 km to 35,786 km); GEO stays over one longitude |
+| `satellite` with `celestial_body: moon` / `mars` (`lunar_orbiter`, `mars_orbiter`) | Orbit around the Moon (LLO 50-100 km, ~2 h; HLO 4,000 km) or Mars (LMO 300-400 km; areostationary 17,038 km). `geo-lat/lon` are lunar / Martian coordinates (IAU prime meridians) and `geo-alt-m` is the altitude above the body's mean radius; `celestial_body` says which body |
 
 `operating_areas: [...]` in an industry's config restricts the test ranges
 (list in `simulation/geo_data.py`). The orbit model is simplified (circular
 orbits, no perturbations): realistic in shape, not SGP4.
+`celestial_body` (`earth` by default, `moon`, `mars`) only applies to the
+`satellite` profile; on any other profile it is a config error.
 
 #### Automotive (tcu-4g-lte)
 

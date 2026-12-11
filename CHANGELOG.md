@@ -10,6 +10,15 @@ La fuente de verdad de la versión es el archivo `VERSION` en la raíz.
 
 ### Added
 
+- Satélites alrededor de la Luna y Marte (#16): opción `celestial_body`
+  (`earth` por defecto, `moon`, `mars`) en el perfil `satellite`, con la
+  física de cada cuerpo (radio, GM, rotación, meridiano IAU) y sus órbitas
+  (Luna: LLO 50-100 km / HLO 4.000 km; Marte: LMO 300-400 km /
+  areoestacionaria 17.038 km). `geo-lat/lon` son coordenadas del cuerpo
+  orbitado y `geo-alt-m` la altitud sobre su radio medio. Industrias de
+  ejemplo `lunar_orbiter` y `mars_orbiter` (mismo bus `satellite-bus`: los
+  manifests `satellite-v*` aplican). Todos los devices reportan
+  `celestial_body` (`earth` salvo esos satélites), también los ya creados.
 - Atributo de inventario `simulated: true` en todos los devices (#15), para
   distinguir la flota simulada del hardware real en Mender (filtro
   `simulated = true`). Se reenvía en cada poll, así que los devices ya

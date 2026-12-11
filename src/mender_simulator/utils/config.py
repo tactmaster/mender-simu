@@ -1,5 +1,6 @@
 """Configuration loading and validation utilities."""
 
+import copy
 import json
 import yaml
 import logging
@@ -149,11 +150,13 @@ def load_config(config_path: str = "config/config.yaml") -> Config:
             bandwidth_kbps=data.get("bandwidth_kbps", 500),
             id_prefix=data.get("id_prefix", "DEV"),
             id_format=data.get("id_format", "DEV-{serial}"),
-            inventory=data.get("inventory", {}),
+            # Deep copies: YAML aliases (e.g. the orbiters reusing the
+            # satellite's components) must not share mutable objects
+            inventory=copy.deepcopy(data.get("inventory", {})),
             preauth=data.get("preauth", True),
             tier=data.get("tier", "standard"),
             system_type=data.get("system_type", ""),
-            components=data.get("components", []),
+            components=copy.deepcopy(data.get("components", [])),
             profile=data.get("profile", ""),
             extra_config=extra,
         )

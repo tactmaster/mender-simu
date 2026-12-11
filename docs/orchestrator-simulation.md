@@ -401,6 +401,25 @@ subsatelital recalculado en cada poll y `geo-alt-m` la altitud. Atributos por
 componente: carga de batería (EPS) y modo de apuntamiento (ADCS). Material:
 `create-orchestrator-material.sh satellite`.
 
+**Luna y Marte (`celestial_body`).** `lunar_orbiter` y `mars_orbiter` usan el
+mismo perfil y el mismo bus (`profile: satellite`, `system_type:
+satellite-bus`, componentes compartidos por alias YAML), así que los
+manifests `satellite-v1/v2` también se despliegan a ellos; solo cambia el
+cuerpo orbitado. Cada cuerpo trae su física (radio medio, GM, rotación
+sideral y meridiano IAU en J2000) y sus clases de órbita:
+
+| Cuerpo | Clases | Altitudes | Ejemplo real |
+|--------|--------|-----------|--------------|
+| `earth` | LEO / MEO / GEO | 420 km - 35.786 km | ISS, GPS, comsats GEO |
+| `moon` | LLO / HLO | 50-100 km (~2 h) / 4.000 km | LRO, relays lunares |
+| `mars` | LMO / ASO | 300-400 km (~1 h 53 min) / 17.038 km | MRO, Mars Odyssey; areoestacionaria |
+
+`geo-lat/lon` son coordenadas planetocéntricas del cuerpo (lunares o
+marcianas), `geo-alt-m` la altitud sobre su radio medio y `celestial_body`
+dice cuál es; `geo-country` sigue siendo "Space". Identities y hostnames
+propios (`LUNA-NNN`, `MARS-NNN`) para no confundirse con los satélites
+terrestres (`SAT-NNN`).
+
 ## 6. Fases de implementación sugeridas
 
 1. **F1 — Protocolo**: `tier` en AuthClient + inventario de componentes estático
